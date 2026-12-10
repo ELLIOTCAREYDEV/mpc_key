@@ -5,7 +5,8 @@ from pathlib import Path
 
 from . import audio, pgm, theory
 
-ONE_SHOT = 0
+PLAY_MODE_ONE_SHOT = 0
+PLAY_MODE_NOTE_ON = 1
 FULL_VELOCITY = (0, 127)  # (range_lower, range_upper)
 
 
@@ -27,7 +28,8 @@ def _write_pitched_sample(base_audio, semitone_shift, out_dir, label, used_names
 
 
 def build_scale_program(sample_path, root_pc, mode, out_dir, program_name,
-                         sample_root_midi=None, progress=None, force_mono=False):
+                         sample_root_midi=None, progress=None, force_mono=False,
+                         play_mode=PLAY_MODE_ONE_SHOT):
     """
     Fill all 64 pads with the dragged-in sample, pitched to every scale note
     of `mode` (major/minor) rooted at `root_pc`, spread across every octave
@@ -50,7 +52,7 @@ def build_scale_program(sample_path, root_pc, mode, out_dir, program_name,
         name = _write_pitched_sample(base_audio, note - ref_midi, out_dir, label, used_names)
         pgm.set_sample_slot(buf, pad_idx, 0, name, level=100,
                              range_lower=FULL_VELOCITY[0], range_upper=FULL_VELOCITY[1],
-                             play_mode=ONE_SHOT)
+                             play_mode=play_mode)
         pgm.set_pad_midi_note(buf, pad_idx, note)
         if progress:
             progress(pad_idx + 1, total)
@@ -62,7 +64,8 @@ def build_scale_program(sample_path, root_pc, mode, out_dir, program_name,
 
 
 def build_chord_program(sample_path, root_pc, mode, row_size, out_dir, program_name,
-                         sample_root_midi=None, progress=None, force_mono=False):
+                         sample_root_midi=None, progress=None, force_mono=False,
+                         play_mode=PLAY_MODE_ONE_SHOT):
     """
     Fill the first `row_size` pads (4 or 8) with diatonic chords built from
     the dragged-in sample: each pad layers root/third/fifth/octave-root with
@@ -91,7 +94,7 @@ def build_chord_program(sample_path, root_pc, mode, row_size, out_dir, program_n
             name = _write_pitched_sample(base_audio, note - ref_midi, out_dir, label, used_names)
             pgm.set_sample_slot(buf, pad_idx, slot_idx, name, level=90,
                                  range_lower=FULL_VELOCITY[0], range_upper=FULL_VELOCITY[1],
-                                 play_mode=ONE_SHOT)
+                                 play_mode=play_mode)
         pgm.set_pad_midi_note(buf, pad_idx, root_n)
         if progress:
             progress(pad_idx + 1, total)
