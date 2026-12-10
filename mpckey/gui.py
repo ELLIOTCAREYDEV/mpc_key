@@ -29,6 +29,7 @@ class App:
         self.key_mode = tk.StringVar(value="major")
         self.export_mode = tk.StringVar(value="scale")
         self.auto_root = tk.BooleanVar(value=True)
+        self.force_mono = tk.BooleanVar(value=False)
         self.manual_root_note = tk.StringVar(value="C3")
         self.program_name = tk.StringVar(value="CMAJ_SC")
         self.output_dir = tk.StringVar(value=str(DEFAULT_OUTPUT_DIR))
@@ -92,6 +93,10 @@ class App:
                                             state="disabled")
         self.manual_root_entry.pack(side="left", padx=(10, 0))
         ttk.Label(root_frame, text="e.g. C3, D#4").pack(side="left", padx=(4, 0))
+        row += 1
+
+        ttk.Checkbutton(frame, text="Convert to mono (downmix stereo samples)",
+                         variable=self.force_mono).grid(row=row, column=0, columnspan=2, sticky="w")
         row += 1
 
         ttk.Separator(frame).grid(row=row, column=0, columnspan=2, sticky="ew", pady=8)
@@ -224,6 +229,7 @@ class App:
         root_pc = theory.note_name_to_pc(self.key_root.get())
         mode = self.key_mode.get()
         export_mode = self.export_mode.get()
+        force_mono = self.force_mono.get()
 
         self.build_button.config(state="disabled")
         self.open_folder_button.config(state="disabled")
@@ -232,23 +238,25 @@ class App:
 
         thread = threading.Thread(
             target=self._run_build,
-            args=(export_mode, sample, root_pc, mode, output_dir, program_name, sample_root_midi),
+            args=(export_mode, sample, root_pc, mode, output_dir, program_name, sample_root_midi, force_mono),
             daemon=True,
         )
         thread.start()
 
-    def _run_build(self, export_mode, sample, root_pc, mode, output_dir, program_name, sample_root_midi):
+    def _run_build(self, export_mode, sample, root_pc, mode, output_dir, program_name,
+                    sample_root_midi, force_mono):
         def progress(done, total):
             self.root.after(0, lambda: self.progress.config(value=100 * done / total))
 
         try:
             if export_mode == "scale":
                 pgm_path = build.build_scale_program(
-                    sample, root_pc, mode, output_dir, program_name, sample_root_midi, progress)
+                    sample, root_pc, mode, output_dir, program_name, sample_root_midi, progress, force_mono)
             else:
                 row_size = 4 if export_mode == "chord4" else 8
                 pgm_path = build.build_chord_program(
-                    sample, root_pc, mode, row_size, output_dir, program_name, sample_root_midi, progress)
+                    sample, root_pc, mode, row_size, output_dir, program_name, sample_root_midi,
+                    progress, force_mono)
         except Exception as exc:
             self.root.after(0, lambda: self._on_build_error(exc))
             return

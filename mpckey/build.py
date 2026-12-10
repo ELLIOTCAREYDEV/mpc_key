@@ -27,7 +27,7 @@ def _write_pitched_sample(base_audio, semitone_shift, out_dir, label, used_names
 
 
 def build_scale_program(sample_path, root_pc, mode, out_dir, program_name,
-                         sample_root_midi=None, progress=None):
+                         sample_root_midi=None, progress=None, force_mono=False):
     """
     Fill all 64 pads with the dragged-in sample, pitched to every scale note
     of `mode` (major/minor) rooted at `root_pc`, spread across every octave
@@ -36,7 +36,7 @@ def build_scale_program(sample_path, root_pc, mode, out_dir, program_name,
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    base_audio, _sr = audio.format_for_mpc(sample_path)
+    base_audio, _sr = audio.format_for_mpc(sample_path, force_mono=force_mono)
     ref_midi = sample_root_midi or theory.nearest_root_midi(root_pc)
     notes = theory.scale_window(root_pc, mode, ref_midi, count=pgm.PAD_COUNT)
 
@@ -62,7 +62,7 @@ def build_scale_program(sample_path, root_pc, mode, out_dir, program_name,
 
 
 def build_chord_program(sample_path, root_pc, mode, row_size, out_dir, program_name,
-                         sample_root_midi=None, progress=None):
+                         sample_root_midi=None, progress=None, force_mono=False):
     """
     Fill the first `row_size` pads (4 or 8) with diatonic chords built from
     the dragged-in sample: each pad layers root/third/fifth/octave-root with
@@ -74,7 +74,7 @@ def build_chord_program(sample_path, root_pc, mode, row_size, out_dir, program_n
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    base_audio, _sr = audio.format_for_mpc(sample_path)
+    base_audio, _sr = audio.format_for_mpc(sample_path, force_mono=force_mono)
     ref_midi = sample_root_midi or theory.nearest_root_midi(root_pc)
     degrees = theory.ROW4_DEGREES if row_size == 4 else theory.ROW8_DEGREES
 
