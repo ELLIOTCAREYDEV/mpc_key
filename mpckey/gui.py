@@ -172,7 +172,7 @@ class App:
         self.key_mode.set(mode_key)
         self._on_key_changed()
 
-    def _sample_tag(self, max_len=14):
+    def _sample_tag(self, max_len=8):
         stem = Path(self.sample_path.get()).stem if self.sample_path.get() else ""
         cleaned = "".join(c for c in stem.upper() if c.isalnum())
         return cleaned[:max_len]
@@ -183,14 +183,23 @@ class App:
         sample_tag = self._sample_tag()
         key_tag = self.key_root.get().replace("#", "S")
         mode_tag = theory.MODE_ABBREV[self.key_mode.get()]
-        export_tag = {"scale": "SC", "chord4": "CH4", "chord8": "CH8"}[self.export_mode.get()]
+        # Condensed to fit the MPC1000's own short on-screen name display,
+        # e.g. "RHODESS_FSMI_C8" rather than something that only shows its
+        # tail ("...CH4") once the hardware truncates a longer name.
+        export_tag = {"scale": "SC", "chord4": "C4", "chord8": "C8"}[self.export_mode.get()]
         prefix = f"{sample_tag}_" if sample_tag else ""
         self.program_name.set(f"{prefix}{key_tag}{mode_tag}_{export_tag}")
 
+    def _on_new_sample(self, path):
+        self.sample_path.set(path)
+        # A new sample invalidates whatever name (auto or hand-typed) was
+        # tied to the old one -- always refresh to match the new sample.
+        self._auto_name_dirty = False
+        self._on_key_changed()
+
     def _on_drop(self, event):
         path = event.data.strip("{}")
-        self.sample_path.set(path)
-        self._on_key_changed()
+        self._on_new_sample(path)
 
     def _browse_sample(self):
         path = filedialog.askopenfilename(
@@ -198,8 +207,7 @@ class App:
             filetypes=[("Audio files", "*.wav *.aif *.aiff *.flac"), ("All files", "*.*")],
         )
         if path:
-            self.sample_path.set(path)
-            self._on_key_changed()
+            self._on_new_sample(path)
 
     def _browse_output(self):
         path = filedialog.askdirectory(title="Choose output folder")
