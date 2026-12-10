@@ -61,7 +61,7 @@ coll = COLLECT(
 app = BUNDLE(
     coll,
     name=f"{APP_NAME}.app",
-    icon=None,
+    icon=str(spec_root / "packaging" / "AppIcon.icns"),
     bundle_identifier="com.elliotcarey.mpc1000keymapper",
     info_plist={"NSHighResolutionCapable": True},
 )
