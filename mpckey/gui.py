@@ -150,7 +150,7 @@ class App:
     def _toggle_manual_root(self):
         self.manual_root_entry.config(state="disabled" if self.auto_root.get() else "normal")
 
-    def _on_key_changed(self):
+    def _on_key_changed(self, *_args):
         if self._auto_name_dirty:
             return
         root = self.key_root.get().replace("#", "S")

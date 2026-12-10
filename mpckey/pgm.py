@@ -15,10 +15,13 @@ Layout (little-endian throughout), verified against the documented spec
   0x29D8              44-byte program footer (program change, sliders).
   Total: 10756 bytes.
 
-Each 24-byte sample slot: 16-byte name, 1 pad, level (u8), range_upper (u8),
-range_lower (u8), tuning in cents (s16), play_mode (u8), 1 pad.
-An "empty" slot uses range_lower=127, range_upper=0 (an inverted, always-
-false velocity range) with an empty name, matching the factory default.
+Each 24-byte sample slot: 16-byte name, 1 pad, level (u8), range_lower (u8),
+range_upper (u8), tuning in cents (s16), play_mode (u8), 1 pad.
+(The reference spec this was cross-checked against labels these two bytes
+the other way around, but hardware testing confirmed the first of the pair
+is the lower bound and the second is the upper bound.) An "empty" slot uses
+the harmless default range_lower=0, range_upper=127 with an empty name and
+level=0 -- it's the empty name/zero level that mark it unused, not the range.
 """
 
 import struct
@@ -67,14 +70,14 @@ def set_sample_slot(buf, pad_idx, slot_idx, name, level, range_lower, range_uppe
     name_bytes = sanitize_sample_name(name).encode("ascii").ljust(16, b"\x00")
     buf[offset:offset + 16] = name_bytes
     buf[offset + 17] = level
-    buf[offset + 18] = range_upper
-    buf[offset + 19] = range_lower
+    buf[offset + 18] = range_lower
+    buf[offset + 19] = range_upper
     struct.pack_into("<h", buf, offset + 20, tuning)
     buf[offset + 22] = play_mode
 
 
 def clear_sample_slot(buf, pad_idx, slot_idx):
-    set_sample_slot(buf, pad_idx, slot_idx, "", level=0, range_lower=127, range_upper=0)
+    set_sample_slot(buf, pad_idx, slot_idx, "", level=0, range_lower=0, range_upper=127)
 
 
 def clear_all_pads(buf):
