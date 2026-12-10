@@ -13,8 +13,8 @@ SCALE_INTERVALS = {
 }
 MODE_ORDER = ["major", "dorian", "phrygian", "lydian", "mixolydian", "minor", "locrian"]
 MODE_ABBREV = {
-    "major": "MAJ", "dorian": "DOR", "phrygian": "PHR", "lydian": "LYD",
-    "mixolydian": "MIX", "minor": "MIN", "locrian": "LOC",
+    "major": "MA", "dorian": "DO", "phrygian": "PH", "lydian": "LY",
+    "mixolydian": "MX", "minor": "MI", "locrian": "LO",
 }
 
 BASE_NUMERALS = ["I", "II", "III", "IV", "V", "VI", "VII"]
