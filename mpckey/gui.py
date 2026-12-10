@@ -1,0 +1,262 @@
+"""Tkinter GUI: set a key, drag in a stab, export an MPC1000-ready program."""
+
+import subprocess
+import sys
+import threading
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+
+from . import build, theory
+
+try:
+    from tkinterdnd2 import DND_FILES, TkinterDnD
+    HAVE_DND = True
+except ImportError:
+    HAVE_DND = False
+
+DEFAULT_OUTPUT_DIR = Path.home() / "Desktop" / "MPC1000 Programs"
+
+
+class App:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("MPC1000 Key Mapper")
+        self.root.resizable(False, False)
+
+        self.sample_path = tk.StringVar()
+        self.key_root = tk.StringVar(value="C")
+        self.key_mode = tk.StringVar(value="major")
+        self.export_mode = tk.StringVar(value="scale")
+        self.auto_root = tk.BooleanVar(value=True)
+        self.manual_root_note = tk.StringVar(value="C3")
+        self.program_name = tk.StringVar(value="C_MAJOR_SCALE")
+        self.output_dir = tk.StringVar(value=str(DEFAULT_OUTPUT_DIR))
+        self.status_text = tk.StringVar(value="Pick a key, drop in a sample, then Build.")
+
+        self._auto_name_dirty = False
+        self._build_ui()
+
+    # -- UI construction -----------------------------------------------
+
+    def _build_ui(self):
+        pad = {"padx": 10, "pady": 6}
+        frame = ttk.Frame(self.root)
+        frame.pack(fill="both", expand=True, **pad)
+
+        row = 0
+
+        ttk.Label(frame, text="Key", font=("", 11, "bold")).grid(row=row, column=0, sticky="w")
+        row += 1
+        key_frame = ttk.Frame(frame)
+        key_frame.grid(row=row, column=0, columnspan=2, sticky="w")
+        ttk.OptionMenu(key_frame, self.key_root, self.key_root.get(), *theory.NOTE_NAMES,
+                       command=self._on_key_changed).pack(side="left")
+        ttk.Radiobutton(key_frame, text="Major", variable=self.key_mode, value="major",
+                         command=self._on_key_changed).pack(side="left", padx=(10, 0))
+        ttk.Radiobutton(key_frame, text="Minor", variable=self.key_mode, value="minor",
+                         command=self._on_key_changed).pack(side="left")
+        row += 1
+
+        ttk.Separator(frame).grid(row=row, column=0, columnspan=2, sticky="ew", pady=8)
+        row += 1
+
+        ttk.Label(frame, text="Export mode", font=("", 11, "bold")).grid(row=row, column=0, sticky="w")
+        row += 1
+        ttk.Radiobutton(frame, text="Full scale across all 64 pads (all octaves of the key)",
+                         variable=self.export_mode, value="scale",
+                         command=self._on_key_changed).grid(row=row, column=0, columnspan=2, sticky="w")
+        row += 1
+        ttk.Radiobutton(frame, text="Chord row — 4 pads (I – IV – V – vi)",
+                         variable=self.export_mode, value="chord4",
+                         command=self._on_key_changed).grid(row=row, column=0, columnspan=2, sticky="w")
+        row += 1
+        ttk.Radiobutton(frame, text="Chord row — 8 pads (all 7 diatonic chords + octave)",
+                         variable=self.export_mode, value="chord8",
+                         command=self._on_key_changed).grid(row=row, column=0, columnspan=2, sticky="w")
+        row += 1
+
+        ttk.Separator(frame).grid(row=row, column=0, columnspan=2, sticky="ew", pady=8)
+        row += 1
+
+        ttk.Label(frame, text="Sample's root note", font=("", 11, "bold")).grid(row=row, column=0, sticky="w")
+        row += 1
+        root_frame = ttk.Frame(frame)
+        root_frame.grid(row=row, column=0, columnspan=2, sticky="w")
+        ttk.Checkbutton(root_frame, text="Auto (matches the key, near middle C)",
+                         variable=self.auto_root, command=self._toggle_manual_root).pack(side="left")
+        self.manual_root_entry = ttk.Entry(root_frame, textvariable=self.manual_root_note, width=6,
+                                            state="disabled")
+        self.manual_root_entry.pack(side="left", padx=(10, 0))
+        ttk.Label(root_frame, text="e.g. C3, D#4").pack(side="left", padx=(4, 0))
+        row += 1
+
+        ttk.Separator(frame).grid(row=row, column=0, columnspan=2, sticky="ew", pady=8)
+        row += 1
+
+        ttk.Label(frame, text="Sample", font=("", 11, "bold")).grid(row=row, column=0, sticky="w")
+        row += 1
+        self.drop_zone = tk.Label(frame, text="Drag an audio file here, or click to browse",
+                                   relief="groove", width=50, height=3, bg="#f0f0f0", fg="#444")
+        self.drop_zone.grid(row=row, column=0, columnspan=2, sticky="ew")
+        self.drop_zone.bind("<Button-1>", lambda e: self._browse_sample())
+        if HAVE_DND:
+            self.drop_zone.drop_target_register(DND_FILES)
+            self.drop_zone.dnd_bind("<<Drop>>", self._on_drop)
+        row += 1
+        ttk.Label(frame, textvariable=self.sample_path, foreground="#006600").grid(
+            row=row, column=0, columnspan=2, sticky="w")
+        row += 1
+
+        ttk.Separator(frame).grid(row=row, column=0, columnspan=2, sticky="ew", pady=8)
+        row += 1
+
+        ttk.Label(frame, text="Program name").grid(row=row, column=0, sticky="w")
+        row += 1
+        self.program_entry = ttk.Entry(frame, textvariable=self.program_name, width=40)
+        self.program_entry.grid(row=row, column=0, columnspan=2, sticky="w")
+        self.program_entry.bind("<KeyRelease>", lambda e: setattr(self, "_auto_name_dirty", True))
+        row += 1
+
+        ttk.Label(frame, text="Output folder").grid(row=row, column=0, sticky="w")
+        row += 1
+        out_frame = ttk.Frame(frame)
+        out_frame.grid(row=row, column=0, columnspan=2, sticky="w")
+        ttk.Entry(out_frame, textvariable=self.output_dir, width=40).pack(side="left")
+        ttk.Button(out_frame, text="Browse…", command=self._browse_output).pack(side="left", padx=(6, 0))
+        row += 1
+
+        ttk.Separator(frame).grid(row=row, column=0, columnspan=2, sticky="ew", pady=8)
+        row += 1
+
+        self.build_button = ttk.Button(frame, text="Build", command=self._on_build)
+        self.build_button.grid(row=row, column=0, sticky="w")
+        self.open_folder_button = ttk.Button(frame, text="Open Folder…",
+                                              command=self._open_output_folder, state="disabled")
+        self.open_folder_button.grid(row=row, column=1, sticky="w")
+        row += 1
+
+        self.progress = ttk.Progressbar(frame, length=400, mode="determinate")
+        self.progress.grid(row=row, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        row += 1
+
+        ttk.Label(frame, textvariable=self.status_text, wraplength=400).grid(
+            row=row, column=0, columnspan=2, sticky="w", pady=(4, 0))
+
+        self._on_key_changed()
+
+    # -- Event handlers --------------------------------------------------
+
+    def _toggle_manual_root(self):
+        self.manual_root_entry.config(state="disabled" if self.auto_root.get() else "normal")
+
+    def _on_key_changed(self):
+        if self._auto_name_dirty:
+            return
+        root = self.key_root.get().replace("#", "S")
+        mode = self.key_mode.get().upper()
+        mode_tag = {"scale": "SCALE", "chord4": "CHORDS4", "chord8": "CHORDS8"}[self.export_mode.get()]
+        self.program_name.set(f"{root}_{mode}_{mode_tag}")
+
+    def _on_drop(self, event):
+        path = event.data.strip("{}")
+        self.sample_path.set(path)
+
+    def _browse_sample(self):
+        path = filedialog.askopenfilename(
+            title="Choose a sample",
+            filetypes=[("Audio files", "*.wav *.aif *.aiff *.flac"), ("All files", "*.*")],
+        )
+        if path:
+            self.sample_path.set(path)
+
+    def _browse_output(self):
+        path = filedialog.askdirectory(title="Choose output folder")
+        if path:
+            self.output_dir.set(path)
+
+    def _open_output_folder(self):
+        target = getattr(self, "_last_output_path", None)
+        if target and target.exists():
+            if sys.platform == "darwin":
+                subprocess.run(["open", str(target)])
+            else:
+                subprocess.run(["xdg-open", str(target)])
+
+    def _resolve_root_midi(self):
+        if self.auto_root.get():
+            return None
+        return theory.name_to_midi(self.manual_root_note.get().strip())
+
+    def _on_build(self):
+        sample = self.sample_path.get().strip()
+        if not sample:
+            messagebox.showwarning("No sample", "Drag in or browse to a sample first.")
+            return
+        if not Path(sample).exists():
+            messagebox.showerror("Not found", f"Sample file not found:\n{sample}")
+            return
+
+        try:
+            sample_root_midi = self._resolve_root_midi()
+        except Exception:
+            messagebox.showerror("Bad root note", "Couldn't parse the sample's root note (e.g. 'C3').")
+            return
+
+        program_name = self.program_name.get().strip() or "MPC_PROGRAM"
+        output_dir = Path(self.output_dir.get().strip()) / program_name
+        root_pc = theory.note_name_to_pc(self.key_root.get())
+        mode = self.key_mode.get()
+        export_mode = self.export_mode.get()
+
+        self.build_button.config(state="disabled")
+        self.open_folder_button.config(state="disabled")
+        self.progress.config(value=0)
+        self.status_text.set("Building…")
+
+        thread = threading.Thread(
+            target=self._run_build,
+            args=(export_mode, sample, root_pc, mode, output_dir, program_name, sample_root_midi),
+            daemon=True,
+        )
+        thread.start()
+
+    def _run_build(self, export_mode, sample, root_pc, mode, output_dir, program_name, sample_root_midi):
+        def progress(done, total):
+            self.root.after(0, lambda: self.progress.config(value=100 * done / total))
+
+        try:
+            if export_mode == "scale":
+                pgm_path = build.build_scale_program(
+                    sample, root_pc, mode, output_dir, program_name, sample_root_midi, progress)
+            else:
+                row_size = 4 if export_mode == "chord4" else 8
+                pgm_path = build.build_chord_program(
+                    sample, root_pc, mode, row_size, output_dir, program_name, sample_root_midi, progress)
+        except Exception as exc:
+            self.root.after(0, lambda: self._on_build_error(exc))
+            return
+
+        self.root.after(0, lambda: self._on_build_done(pgm_path))
+
+    def _on_build_done(self, pgm_path):
+        self._last_output_path = pgm_path.parent
+        self.build_button.config(state="normal")
+        self.open_folder_button.config(state="normal")
+        self.progress.config(value=100)
+        self.status_text.set(f"Done. Wrote {pgm_path.name} and samples to:\n{pgm_path.parent}")
+
+    def _on_build_error(self, exc):
+        self.build_button.config(state="normal")
+        self.status_text.set("Build failed — see error dialog.")
+        messagebox.showerror("Build failed", str(exc))
+
+
+def main():
+    root = TkinterDnD.Tk() if HAVE_DND else tk.Tk()
+    App(root)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

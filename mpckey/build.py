@@ -1,0 +1,102 @@
+"""Orchestrates turning one dropped sample + a key into a pad layout, then
+renders the pitched WAV files and writes the matching .PGM program."""
+
+from pathlib import Path
+
+from . import audio, pgm, theory
+
+ONE_SHOT = 0
+FULL_VELOCITY = (0, 127)  # (range_lower, range_upper)
+
+
+def _unique_name(base, used_names):
+    name = base
+    n = 1
+    while name in used_names:
+        n += 1
+        name = f"{base}{n}"
+    used_names.add(name)
+    return name
+
+
+def _write_pitched_sample(base_audio, semitone_shift, out_dir, label, used_names):
+    name = _unique_name(pgm.sanitize_sample_name(label), used_names)
+    pitched = audio.render_pitched(base_audio, semitone_shift)
+    audio.write_wav(Path(out_dir) / f"{name}.WAV", pitched)
+    return name
+
+
+def build_scale_program(sample_path, root_pc, mode, out_dir, program_name,
+                         sample_root_midi=None, progress=None):
+    """
+    Fill all 64 pads with the dragged-in sample, pitched to every scale note
+    of `mode` (major/minor) rooted at `root_pc`, spread across every octave
+    the 64-pad grid can hold.
+    """
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    base_audio, _sr = audio.format_for_mpc(sample_path)
+    ref_midi = sample_root_midi or theory.nearest_root_midi(root_pc)
+    notes = theory.scale_window(root_pc, mode, ref_midi, count=pgm.PAD_COUNT)
+
+    buf = pgm.load_template()
+    pgm.clear_all_pads(buf)
+
+    used_names = set()
+    total = len(notes)
+    for pad_idx, note in enumerate(notes):
+        label = theory.midi_to_name(note)
+        name = _write_pitched_sample(base_audio, note - ref_midi, out_dir, label, used_names)
+        pgm.set_sample_slot(buf, pad_idx, 0, name, level=100,
+                             range_lower=FULL_VELOCITY[0], range_upper=FULL_VELOCITY[1],
+                             play_mode=ONE_SHOT)
+        pgm.set_pad_midi_note(buf, pad_idx, note)
+        if progress:
+            progress(pad_idx + 1, total)
+
+    pgm.rebuild_note_pad_table(buf)
+    pgm_path = out_dir / f"{program_name}.PGM"
+    pgm.write_program(buf, pgm_path)
+    return pgm_path
+
+
+def build_chord_program(sample_path, root_pc, mode, row_size, out_dir, program_name,
+                         sample_root_midi=None, progress=None):
+    """
+    Fill the first `row_size` pads (4 or 8) with diatonic chords built from
+    the dragged-in sample: each pad layers root/third/fifth/octave-root with
+    full-velocity overlap so all four sound together on one hit.
+    """
+    if row_size not in (4, 8):
+        raise ValueError("row_size must be 4 or 8")
+
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    base_audio, _sr = audio.format_for_mpc(sample_path)
+    ref_midi = sample_root_midi or theory.nearest_root_midi(root_pc)
+    degrees = theory.ROW4_DEGREES if row_size == 4 else theory.ROW8_DEGREES
+
+    buf = pgm.load_template()
+    pgm.clear_all_pads(buf)
+
+    used_names = set()
+    total = len(degrees)
+    for pad_idx, degree in enumerate(degrees):
+        root_n, third_n, fifth_n, octave_n = theory.chord_notes(ref_midi, root_pc, mode, degree)
+        chord_tag = theory.chord_label(mode, degree)
+        for slot_idx, note in enumerate((root_n, third_n, fifth_n, octave_n)):
+            label = f"P{pad_idx + 1}_{chord_tag}_{slot_idx}"
+            name = _write_pitched_sample(base_audio, note - ref_midi, out_dir, label, used_names)
+            pgm.set_sample_slot(buf, pad_idx, slot_idx, name, level=90,
+                                 range_lower=FULL_VELOCITY[0], range_upper=FULL_VELOCITY[1],
+                                 play_mode=ONE_SHOT)
+        pgm.set_pad_midi_note(buf, pad_idx, root_n)
+        if progress:
+            progress(pad_idx + 1, total)
+
+    pgm.rebuild_note_pad_table(buf)
+    pgm_path = out_dir / f"{program_name}.PGM"
+    pgm.write_program(buf, pgm_path)
+    return pgm_path

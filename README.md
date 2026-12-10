@@ -1,0 +1,47 @@
+# MPC1000 Key Mapper
+
+Drop in one sample, pick a key, and get back a folder with pitched `.WAV`
+samples plus a `.PGM` program ready to load on an Akai MPC1000.
+
+## Setup
+
+```
+python3 -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+python3 main.py
+```
+
+`tkinterdnd2` enables drag-and-drop onto the drop zone; if it's not
+installed the app still works fully via the "click to browse" fallback.
+
+## Modes
+
+- **Full scale (64 pads)** — the dropped sample is pitched to every note of
+  the chosen major/minor scale, spread across every octave the 64-pad grid
+  (4 banks x 16 pads) can hold, centered near the sample's assumed root
+  pitch for the best audio quality.
+- **Chord row (4 pads)** — pads 1-4 of bank A become the I-IV-V-vi chords of
+  the key, each built by layering the sample at 4 pitches (root, third,
+  fifth, octave) with full-velocity overlap so they sound together on one
+  hit.
+- **Chord row (8 pads)** — pads 1-8 become all 7 diatonic triads plus the
+  root chord again an octave up.
+
+By default the sample's own root pitch is assumed to match the key (at the
+octave nearest middle C) — override it under "Sample's root note" if your
+stab was recorded at a different pitch.
+
+## Notes
+
+- Input: WAV, AIFF, or FLAC. MP3 is not supported directly (no bundled
+  decoder) — convert to WAV first if needed.
+- Output is always 44.1kHz / 16-bit PCM WAV, mono or stereo, matching what
+  the MPC1000 expects.
+- Pitch-shifting resamples the audio (classic sampler behavior: pitch and
+  length change together), so every pad's sample plays back at the
+  program's stored tuning of 0 — no reliance on the MPC's own tuning
+  parameter or its +/-36 semitone ceiling.
+- To load: copy the output folder's contents onto a CF card / USB drive,
+  then on the MPC1000 use LOAD > Program and select the `.PGM` file (the
+  WAVs must sit alongside it in the same folder).
