@@ -107,6 +107,105 @@ def write_wav(path, data, sample_rate=MPC_SAMPLE_RATE):
     sf.write(str(path), data, sample_rate, subtype="PCM_16")
 
 
+def bpm_stretch_factor(source_bpm, target_bpm):
+    """
+    How much longer (>1) or shorter (<1) the audio needs to become to go
+    from source_bpm to target_bpm, e.g. 120 -> 90 needs factor 120/90 (longer).
+    """
+    return source_bpm / target_bpm
+
+
+def _get_frame(arr, pos, frame_size):
+    """A frame_size-length slice of `arr` starting at `pos` (1D or 2D),
+    zero-padded at either end if `pos`/`pos+frame_size` falls outside `arr`."""
+    end = pos + frame_size
+    lo = max(pos, 0)
+    hi = min(end, len(arr))
+    if hi <= lo:
+        frame = arr[0:0]
+    else:
+        frame = arr[lo:hi]
+    pad_before = lo - pos
+    pad_after = frame_size - len(frame) - pad_before
+    if arr.ndim == 1:
+        return np.pad(frame, (pad_before, pad_after))
+    return np.pad(frame, ((pad_before, pad_after), (0, 0)))
+
+
+def time_stretch(data, factor, sample_rate=MPC_SAMPLE_RATE,
+                  frame_ms=30.0, overlap_ratio=0.5, tolerance_ms=15.0):
+    """
+    Pitch-preserving time-stretch via WSOLA (waveform similarity overlap-add):
+    factor > 1 lengthens (slows down), factor < 1 shortens (speeds up), pitch
+    stays put either way -- unlike render_pitched(), which deliberately ties
+    the two together.
+
+    Standard WSOLA: synthesis frames land at a fixed hop, but the analysis
+    frame pulled for each one is taken from wherever (within a small search
+    window around the "ideal" analysis position) best matches the tail of
+    the previous frame, keeping waveforms aligned so overlap-add doesn't
+    introduce phasey artifacts. For stereo, the search always uses a mono
+    mixdown so both channels get sliced at identical positions and stay in
+    phase with each other.
+    """
+    if abs(factor - 1.0) < 1e-6:
+        return data.copy()
+
+    mono_ref = data if data.ndim == 1 else data.mean(axis=1)
+    n_in = len(mono_ref)
+    if n_in == 0:
+        return data.copy()
+
+    frame_size = max(64, int(frame_ms / 1000 * sample_rate))
+    hop_out = max(1, int(frame_size * (1 - overlap_ratio)))
+    hop_in = hop_out / factor
+    tolerance = max(0, int(tolerance_ms / 1000 * sample_rate))
+    overlap_len = max(0, frame_size - hop_out)
+    window = np.hanning(frame_size)
+
+    n_out = int(n_in * factor) + frame_size
+    buffer_len = n_out + frame_size  # headroom so a late frame never overflows the array
+    out = np.zeros(buffer_len) if data.ndim == 1 else np.zeros((buffer_len, data.shape[1]))
+    window_sum = np.zeros(buffer_len)
+
+    synth_pos = 0
+    analysis_pos = 0.0
+    prev_ref_tail = None
+
+    while synth_pos < n_out and analysis_pos < n_in + tolerance:
+        ideal_pos = int(round(analysis_pos))
+
+        if prev_ref_tail is not None and overlap_len > 0 and tolerance > 0:
+            lo_search = max(-ideal_pos, -tolerance)
+            search_start = ideal_pos + lo_search
+            search_span = (tolerance - lo_search) + overlap_len
+            region = _get_frame(mono_ref, search_start, search_span)
+            windows = np.lib.stride_tricks.sliding_window_view(region, overlap_len)
+            scores = windows @ prev_ref_tail
+            best_offset = lo_search + int(np.argmax(scores))
+            actual_pos = ideal_pos + best_offset
+        else:
+            actual_pos = ideal_pos
+
+        frame = _get_frame(data, actual_pos, frame_size)
+        windowed = frame * (window if data.ndim == 1 else window[:, None])
+        out[synth_pos:synth_pos + frame_size] += windowed
+        window_sum[synth_pos:synth_pos + frame_size] += window
+
+        if overlap_len > 0:
+            ref_frame = _get_frame(mono_ref, actual_pos, frame_size)
+            prev_ref_tail = ref_frame[-overlap_len:] * window[-overlap_len:]
+
+        synth_pos += hop_out
+        analysis_pos += hop_in
+
+    window_sum = np.maximum(window_sum, 1e-8)
+    out = out / window_sum if data.ndim == 1 else out / window_sum[:, None]
+
+    target_len = int(n_in * factor)
+    return out[:target_len]
+
+
 def trim_silence(data, threshold_db=-40.0, pad_ms=10.0, sample_rate=MPC_SAMPLE_RATE):
     """
     Trim leading/trailing silence based on an amplitude threshold, keeping a

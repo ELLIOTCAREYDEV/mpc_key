@@ -42,6 +42,18 @@ FOOTER_SIZE = 44
 TOTAL_SIZE = FOOTER_OFFSET + FOOTER_SIZE  # 10756
 
 NO_PAD = 64
+
+# Within each 164-byte pad block, the 96-byte sample section is followed by
+# 68 bytes of pad-specific settings; "Output" (0=Stereo, 1=Pair 1-2, 2=Pair
+# 3-4) sits at byte 49 of that section -- verified against the factory
+# template (mixer_level=100, mixer_pan=50, output=0 at bytes 47/48/49).
+PAD_SPECIFIC_OFFSET = 96
+OUTPUT_OFFSET_IN_PAD = PAD_SPECIFIC_OFFSET + 49
+
+OUTPUT_STEREO = 0
+OUTPUT_PAIR_1_2 = 1
+OUTPUT_PAIR_3_4 = 2
+
 VALID_NAME_CHARS = set(
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890"
     "!#$%&'()-@_{} "
@@ -88,6 +100,11 @@ def clear_all_pads(buf):
 
 def set_pad_midi_note(buf, pad_idx, midi_note):
     buf[MIDI_SECTION_OFFSET + pad_idx] = max(0, min(127, midi_note))
+
+
+def set_pad_output(buf, pad_idx, output):
+    offset = PADS_OFFSET + pad_idx * PAD_SIZE + OUTPUT_OFFSET_IN_PAD
+    buf[offset] = output
 
 
 def rebuild_note_pad_table(buf):

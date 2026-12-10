@@ -44,7 +44,7 @@ def _write_pitched_sample(base_audio, semitone_shift, out_dir, label, used_names
 
 def build_scale_program(sample_path, root_pc, mode, out_dir, program_name,
                          sample_root_midi=None, progress=None, force_mono=False,
-                         play_mode=PLAY_MODE_ONE_SHOT):
+                         play_mode=PLAY_MODE_ONE_SHOT, output=pgm.OUTPUT_STEREO):
     """
     Fill all 64 pads with the dragged-in sample, pitched to every scale note
     of `mode` (major/minor) rooted at `root_pc`, spread across every octave
@@ -69,6 +69,7 @@ def build_scale_program(sample_path, root_pc, mode, out_dir, program_name,
                              range_lower=FULL_VELOCITY[0], range_upper=FULL_VELOCITY[1],
                              play_mode=play_mode)
         pgm.set_pad_midi_note(buf, pad_idx, note)
+        pgm.set_pad_output(buf, pad_idx, output)
         if progress:
             progress(pad_idx + 1, total)
 
@@ -79,7 +80,8 @@ def build_scale_program(sample_path, root_pc, mode, out_dir, program_name,
 
 
 def build_chop_program(formatted_audio, markers, out_dir, program_name,
-                        progress=None, play_mode=PLAY_MODE_ONE_SHOT, sample_name="CHOP"):
+                        progress=None, play_mode=PLAY_MODE_ONE_SHOT, sample_name="CHOP",
+                        output=pgm.OUTPUT_STEREO):
     """
     Slice `formatted_audio` (already run through audio.format_for_mpc) at the
     given marker fractions (0..1, sorted or not) into chops, trim silence off
@@ -114,6 +116,7 @@ def build_chop_program(formatted_audio, markers, out_dir, program_name,
                              range_lower=FULL_VELOCITY[0], range_upper=FULL_VELOCITY[1],
                              play_mode=play_mode)
         pgm.set_pad_midi_note(buf, pad_idx, min(127, CHOP_BASE_MIDI_NOTE + pad_idx))
+        pgm.set_pad_output(buf, pad_idx, output)
         if progress:
             progress(pad_idx + 1, total)
 
@@ -125,7 +128,7 @@ def build_chop_program(formatted_audio, markers, out_dir, program_name,
 
 def build_chord_program(sample_path, root_pc, mode, row_size, out_dir, program_name,
                          sample_root_midi=None, progress=None, force_mono=False,
-                         play_mode=PLAY_MODE_ONE_SHOT):
+                         play_mode=PLAY_MODE_ONE_SHOT, output=pgm.OUTPUT_STEREO):
     """
     Fill the first `row_size` pads (4 or 8) with diatonic chords built from
     the dragged-in sample: each pad layers root/third/fifth/octave-root with
@@ -157,6 +160,7 @@ def build_chord_program(sample_path, root_pc, mode, row_size, out_dir, program_n
                                  range_lower=FULL_VELOCITY[0], range_upper=FULL_VELOCITY[1],
                                  play_mode=play_mode)
         pgm.set_pad_midi_note(buf, pad_idx, root_n)
+        pgm.set_pad_output(buf, pad_idx, output)
         if progress:
             progress(pad_idx + 1, total)
 

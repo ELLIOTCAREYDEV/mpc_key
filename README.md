@@ -55,17 +55,29 @@ By default the sample's own root pitch is assumed to match the key (at the
 octave nearest middle C) — override it under "Sample's root note" if your
 stab was recorded at a different pitch.
 
+Both tabs let you set each pad's **Output** routing (Stereo, pads 1-2, or
+pads 3-4) to match how you've got the MPC1000's outputs patched.
+
 ## Acapella Chopper
 
 Drop in a longer acapella (or any longer one-shot source), then click
 directly on the waveform to add a chop point — click again near an existing
 one to remove it. Play/Stop plays the whole file with a moving playhead so
-you can find phrase boundaries by ear. Chops are assigned to pads starting
-at pad 1 (continuing into further banks, up to 64 — any beyond that are
-dropped with a warning), each trimmed of leading/trailing silence to keep
-file sizes down, using the same mono and One Shot/Note On choices as the Key
-Mapper tab. There's no pitch-shifting here — each chop plays at its
-original pitch.
+you can find phrase boundaries by ear; Zoom In/Out plus the scrollbar below
+the waveform let you get precise on longer files. Chops are assigned to pads
+starting at pad 1 (continuing into further banks, up to 64 — any beyond
+that are dropped with a warning), each trimmed of leading/trailing silence
+to keep file sizes down, using the same mono, One Shot/Note On, and Output
+choices as the Key Mapper tab. There's no pitch-shifting here — each chop
+plays at its original pitch.
+
+**Time-stretch to BPM** changes the tempo of the whole acapella (before
+chopping) without affecting pitch — a proper WSOLA time-stretch, not the
+"speed up and it gets higher-pitched" trick used elsewhere in this app.
+Enter the acapella's own BPM and the BPM you want it stretched to, then
+click Apply Stretch; leave either field blank for no stretch. This can take
+a few seconds on longer files since it runs a real analysis/resynthesis
+pass rather than a simple resample.
 
 ## Notes
 
