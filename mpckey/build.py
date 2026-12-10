@@ -79,12 +79,17 @@ def build_scale_program(sample_path, root_pc, mode, out_dir, program_name,
 
 
 def build_chop_program(formatted_audio, markers, out_dir, program_name,
-                        progress=None, play_mode=PLAY_MODE_ONE_SHOT):
+                        progress=None, play_mode=PLAY_MODE_ONE_SHOT, sample_name="CHOP"):
     """
     Slice `formatted_audio` (already run through audio.format_for_mpc) at the
     given marker fractions (0..1, sorted or not) into chops, trim silence off
     each, and assign them to pads starting at pad 1, continuing across banks
     up to 64 pads. No pitch-shifting -- chops play at their original pitch.
+
+    `sample_name` is a short tag identifying the source acapella (e.g. its
+    filename), baked into each chop's own name so the reference survives
+    even if `program_name` is later renamed to something unrelated.
+
     Returns (pgm_path, dropped_count) so the caller can warn if there were
     more chops than pads.
     """
@@ -102,7 +107,7 @@ def build_chop_program(formatted_audio, markers, out_dir, program_name,
     total = len(ranges)
     for pad_idx, (start, end) in enumerate(ranges):
         segment = audio.trim_silence(formatted_audio[start:end])
-        label = _program_sample_label(program_name, f"CHOP{pad_idx + 1}")
+        label = _program_sample_label(program_name, f"{sample_name}{pad_idx + 1}")
         name = _unique_name(label, used_names)
         audio.write_wav(Path(out_dir) / f"{name}.WAV", segment)
         pgm.set_sample_slot(buf, pad_idx, 0, name, level=100,

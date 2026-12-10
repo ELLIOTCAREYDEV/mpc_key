@@ -255,6 +255,7 @@ class ChopTab(ttk.Frame):
                      else build.PLAY_MODE_NOTE_ON)
         audio_data = self.audio_data
         markers = list(self.markers)
+        sample_name = self._sample_tag() or "CHOP"
 
         self.build_button.config(state="disabled")
         self.open_folder_button.config(state="disabled")
@@ -263,18 +264,18 @@ class ChopTab(ttk.Frame):
 
         thread = threading.Thread(
             target=self._run_build,
-            args=(audio_data, markers, output_dir, program_name, play_mode),
+            args=(audio_data, markers, output_dir, program_name, play_mode, sample_name),
             daemon=True,
         )
         thread.start()
 
-    def _run_build(self, audio_data, markers, output_dir, program_name, play_mode):
+    def _run_build(self, audio_data, markers, output_dir, program_name, play_mode, sample_name):
         def progress(done, total):
             self.after(0, lambda: self.progress.config(value=100 * done / total))
 
         try:
             pgm_path, dropped = build.build_chop_program(
-                audio_data, markers, output_dir, program_name, progress, play_mode)
+                audio_data, markers, output_dir, program_name, progress, play_mode, sample_name)
         except Exception as exc:
             self.after(0, lambda: self._on_build_error(exc))
             return
