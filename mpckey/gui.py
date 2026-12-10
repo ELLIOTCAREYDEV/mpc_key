@@ -30,6 +30,7 @@ class App:
         self.export_mode = tk.StringVar(value="scale")
         self.auto_root = tk.BooleanVar(value=True)
         self.force_mono = tk.BooleanVar(value=False)
+        self.play_mode = tk.StringVar(value="one_shot")
         self.manual_root_note = tk.StringVar(value="C3")
         self.program_name = tk.StringVar(value="CMAJ_SC")
         self.output_dir = tk.StringVar(value=str(DEFAULT_OUTPUT_DIR))
@@ -97,6 +98,15 @@ class App:
 
         ttk.Checkbutton(frame, text="Convert to mono (downmix stereo samples)",
                          variable=self.force_mono).grid(row=row, column=0, columnspan=2, sticky="w")
+        row += 1
+
+        play_mode_frame = ttk.Frame(frame)
+        play_mode_frame.grid(row=row, column=0, columnspan=2, sticky="w")
+        ttk.Label(play_mode_frame, text="Play mode:").pack(side="left")
+        ttk.Radiobutton(play_mode_frame, text="One Shot", variable=self.play_mode,
+                         value="one_shot").pack(side="left", padx=(8, 0))
+        ttk.Radiobutton(play_mode_frame, text="Note On", variable=self.play_mode,
+                         value="note_on").pack(side="left", padx=(8, 0))
         row += 1
 
         ttk.Separator(frame).grid(row=row, column=0, columnspan=2, sticky="ew", pady=8)
@@ -230,6 +240,8 @@ class App:
         mode = self.key_mode.get()
         export_mode = self.export_mode.get()
         force_mono = self.force_mono.get()
+        play_mode = (build.PLAY_MODE_ONE_SHOT if self.play_mode.get() == "one_shot"
+                     else build.PLAY_MODE_NOTE_ON)
 
         self.build_button.config(state="disabled")
         self.open_folder_button.config(state="disabled")
@@ -238,25 +250,27 @@ class App:
 
         thread = threading.Thread(
             target=self._run_build,
-            args=(export_mode, sample, root_pc, mode, output_dir, program_name, sample_root_midi, force_mono),
+            args=(export_mode, sample, root_pc, mode, output_dir, program_name, sample_root_midi,
+                  force_mono, play_mode),
             daemon=True,
         )
         thread.start()
 
     def _run_build(self, export_mode, sample, root_pc, mode, output_dir, program_name,
-                    sample_root_midi, force_mono):
+                    sample_root_midi, force_mono, play_mode):
         def progress(done, total):
             self.root.after(0, lambda: self.progress.config(value=100 * done / total))
 
         try:
             if export_mode == "scale":
                 pgm_path = build.build_scale_program(
-                    sample, root_pc, mode, output_dir, program_name, sample_root_midi, progress, force_mono)
+                    sample, root_pc, mode, output_dir, program_name, sample_root_midi, progress,
+                    force_mono, play_mode)
             else:
                 row_size = 4 if export_mode == "chord4" else 8
                 pgm_path = build.build_chord_program(
                     sample, root_pc, mode, row_size, output_dir, program_name, sample_root_midi,
-                    progress, force_mono)
+                    progress, force_mono, play_mode)
         except Exception as exc:
             self.root.after(0, lambda: self._on_build_error(exc))
             return
