@@ -30,7 +30,7 @@ class App:
         self.export_mode = tk.StringVar(value="scale")
         self.auto_root = tk.BooleanVar(value=True)
         self.manual_root_note = tk.StringVar(value="C3")
-        self.program_name = tk.StringVar(value="C_MAJOR_SCALE")
+        self.program_name = tk.StringVar(value="CMAJ_SC")
         self.output_dir = tk.StringVar(value=str(DEFAULT_OUTPUT_DIR))
         self.status_text = tk.StringVar(value="Pick a key, drop in a sample, then Build.")
 
@@ -150,17 +150,25 @@ class App:
     def _toggle_manual_root(self):
         self.manual_root_entry.config(state="disabled" if self.auto_root.get() else "normal")
 
+    def _sample_tag(self, max_len=14):
+        stem = Path(self.sample_path.get()).stem if self.sample_path.get() else ""
+        cleaned = "".join(c for c in stem.upper() if c.isalnum())
+        return cleaned[:max_len]
+
     def _on_key_changed(self, *_args):
         if self._auto_name_dirty:
             return
-        root = self.key_root.get().replace("#", "S")
-        mode = self.key_mode.get().upper()
-        mode_tag = {"scale": "SCALE", "chord4": "CHORDS4", "chord8": "CHORDS8"}[self.export_mode.get()]
-        self.program_name.set(f"{root}_{mode}_{mode_tag}")
+        sample_tag = self._sample_tag()
+        key_tag = self.key_root.get().replace("#", "S")
+        mode_tag = "MAJ" if self.key_mode.get() == "major" else "MIN"
+        export_tag = {"scale": "SC", "chord4": "CH4", "chord8": "CH8"}[self.export_mode.get()]
+        prefix = f"{sample_tag}_" if sample_tag else ""
+        self.program_name.set(f"{prefix}{key_tag}{mode_tag}_{export_tag}")
 
     def _on_drop(self, event):
         path = event.data.strip("{}")
         self.sample_path.set(path)
+        self._on_key_changed()
 
     def _browse_sample(self):
         path = filedialog.askopenfilename(
@@ -169,6 +177,7 @@ class App:
         )
         if path:
             self.sample_path.set(path)
+            self._on_key_changed()
 
     def _browse_output(self):
         path = filedialog.askdirectory(title="Choose output folder")
