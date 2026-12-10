@@ -15,6 +15,22 @@ python3 main.py
 `tkinterdnd2` enables drag-and-drop onto the drop zone; if it's not
 installed the app still works fully via the "click to browse" fallback.
 
+## Packaging as a standalone app
+
+```
+./scripts/build_macos_app.sh
+open "dist/MPC1000 Key Mapper.app"
+```
+
+Builds a double-clickable `.app` via PyInstaller. GitHub Actions runs the same
+script on every push and attaches the built `.app` (zipped) as a downloadable
+artifact on the workflow run — see `.github/workflows/build-macos-app.yml`.
+
+The app is unsigned, so on first launch macOS Gatekeeper will block a plain
+double-click (especially for a copy downloaded from a CI artifact, which gets
+a quarantine flag) — right-click the `.app` and choose Open once, or allow it
+via System Settings > Privacy & Security.
+
 ## Modes
 
 - **Full scale (64 pads)** — the dropped sample is pitched to every note of

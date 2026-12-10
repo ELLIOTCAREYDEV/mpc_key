@@ -42,6 +42,13 @@ def _to_stereo_or_mono(data):
     return np.stack([left, right], axis=1)
 
 
+def to_mono(data):
+    """Downmix any multi-channel audio to a single channel by averaging."""
+    if data.ndim == 1:
+        return data
+    return data.mean(axis=1)
+
+
 def _normalize_peak(data, target=PEAK_TARGET):
     peak = np.max(np.abs(data))
     if peak <= 1e-9:
@@ -49,13 +56,16 @@ def _normalize_peak(data, target=PEAK_TARGET):
     return data * (target / peak)
 
 
-def format_for_mpc(path):
+def format_for_mpc(path, force_mono=False):
     """
     Load an input sample and return (data, sample_rate) resampled to
-    44.1kHz, downmixed to mono/stereo, and peak-normalized.
+    44.1kHz, downmixed to mono/stereo (or forced to mono), and
+    peak-normalized.
     """
     data, sr = load_sample(path)
     data = _to_stereo_or_mono(data)
+    if force_mono:
+        data = to_mono(data)
     if sr != MPC_SAMPLE_RATE:
         new_length = round(data.shape[0] * MPC_SAMPLE_RATE / sr)
         data = _resample_linear(data, new_length)
