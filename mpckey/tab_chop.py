@@ -11,7 +11,7 @@ import tkinter as tk
 from . import audio, build, pgm, waveform
 from .dnd import DND_FILES, HAVE_DND
 from .playback import Player
-from .tab_key_mapper import DEFAULT_OUTPUT_DIR, OUTPUT_CHOICES, OUTPUT_VALUE_BY_KEY
+from .tab_key_mapper import DEFAULT_OUTPUT_DIR, OUTPUT_VALUE_BY_KEY, build_output_picker
 
 CANVAS_WIDTH = 760  # visible width; the scrollable (zoomed) width can exceed this
 CANVAS_HEIGHT = 160
@@ -132,12 +132,7 @@ class ChopTab(ttk.Frame):
                          value="note_on").pack(side="left", padx=(8, 0))
         row += 1
 
-        output_frame = ttk.Frame(frame)
-        output_frame.grid(row=row, column=0, columnspan=2, sticky="w")
-        ttk.Label(output_frame, text="Output:").pack(side="left")
-        for key, label, _value in OUTPUT_CHOICES:
-            ttk.Radiobutton(output_frame, text=label, variable=self.output_routing,
-                             value=key).pack(side="left", padx=(8, 0))
+        build_output_picker(frame, self.output_routing).grid(row=row, column=0, columnspan=2, sticky="w")
         row += 1
 
         ttk.Separator(frame).grid(row=row, column=0, columnspan=2, sticky="ew", pady=8)

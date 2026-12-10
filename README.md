@@ -55,8 +55,11 @@ By default the sample's own root pitch is assumed to match the key (at the
 octave nearest middle C) — override it under "Sample's root note" if your
 stab was recorded at a different pitch.
 
-Both tabs let you set each pad's **Output** routing (Stereo, pads 1-2, or
-pads 3-4) to match how you've got the MPC1000's outputs patched.
+Both tabs let you set each pad's **Output** routing: the main Stereo bus,
+a pair (1-2 or 3-4), or one individual mono output (Channel 1-4) — the
+single-channel options are meant for a mono sample (naturally mono, or via
+"Convert to mono"); routing a stereo sample to a single channel will just
+play whatever that file's own channel is.
 
 ## Acapella Chopper
 

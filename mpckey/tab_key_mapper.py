@@ -12,12 +12,47 @@ from .dnd import DND_FILES, HAVE_DND
 
 OUTPUT_CHOICES = [
     ("stereo", "Stereo", pgm.OUTPUT_STEREO),
-    ("pair_1_2", "1-2", pgm.OUTPUT_PAIR_1_2),
-    ("pair_3_4", "3-4", pgm.OUTPUT_PAIR_3_4),
+    ("pair_1_2", "Pair 1-2", pgm.OUTPUT_PAIR_1_2),
+    ("pair_3_4", "Pair 3-4", pgm.OUTPUT_PAIR_3_4),
+    # Individual mono outputs -- only meaningful when the sample is mono
+    # (naturally, or via "Convert to mono"); a stereo sample routed to a
+    # single channel will just play whatever that file's own channel is.
+    ("channel_1", "Channel 1", pgm.OUTPUT_CHANNEL_1),
+    ("channel_2", "Channel 2", pgm.OUTPUT_CHANNEL_2),
+    ("channel_3", "Channel 3", pgm.OUTPUT_CHANNEL_3),
+    ("channel_4", "Channel 4", pgm.OUTPUT_CHANNEL_4),
 ]
 OUTPUT_VALUE_BY_KEY = {key: value for key, _label, value in OUTPUT_CHOICES}
+OUTPUT_LABEL_BY_KEY = {key: label for key, label, _value in OUTPUT_CHOICES}
 
 DEFAULT_OUTPUT_DIR = Path.home() / "Desktop" / "MPC1000 Programs"
+
+
+def build_output_picker(parent, variable):
+    """
+    An "Output:" label + dropdown over OUTPUT_CHOICES, shared by both tabs
+    since there are too many choices (7, once individual mono channels are
+    included) to lay out as a row of radio buttons.
+
+    `variable` holds the canonical key (e.g. "channel_1"); a separate
+    display StringVar backs the button itself so it always shows the
+    pretty label ("Channel 1") rather than the raw key.
+    """
+    display_var = tk.StringVar(value=OUTPUT_LABEL_BY_KEY[variable.get()])
+
+    def select(key):
+        variable.set(key)
+        display_var.set(OUTPUT_LABEL_BY_KEY[key])
+
+    output_frame = ttk.Frame(parent)
+    ttk.Label(output_frame, text="Output:").pack(side="left")
+    menu_button = ttk.OptionMenu(output_frame, display_var, display_var.get())
+    menu = menu_button["menu"]
+    menu.delete(0, "end")
+    for key, label, _value in OUTPUT_CHOICES:
+        menu.add_command(label=label, command=lambda k=key: select(k))
+    menu_button.pack(side="left", padx=(8, 0))
+    return output_frame
 
 
 class KeyMapperTab(ttk.Frame):
@@ -112,12 +147,7 @@ class KeyMapperTab(ttk.Frame):
                          value="note_on").pack(side="left", padx=(8, 0))
         row += 1
 
-        output_frame = ttk.Frame(frame)
-        output_frame.grid(row=row, column=0, columnspan=2, sticky="w")
-        ttk.Label(output_frame, text="Output:").pack(side="left")
-        for key, label, _value in OUTPUT_CHOICES:
-            ttk.Radiobutton(output_frame, text=label, variable=self.output_routing,
-                             value=key).pack(side="left", padx=(8, 0))
+        build_output_picker(frame, self.output_routing).grid(row=row, column=0, columnspan=2, sticky="w")
         row += 1
 
         ttk.Separator(frame).grid(row=row, column=0, columnspan=2, sticky="ew", pady=8)
