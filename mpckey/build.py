@@ -3,11 +3,12 @@ renders the pitched WAV files and writes the matching .PGM program."""
 
 from pathlib import Path
 
-from . import audio, pgm, theory
+from . import audio, pgm, theory, waveform
 
 PLAY_MODE_ONE_SHOT = 0
 PLAY_MODE_NOTE_ON = 1
 FULL_VELOCITY = (0, 127)  # (range_lower, range_upper)
+CHOP_BASE_MIDI_NOTE = 36  # arbitrary ascending-chromatic base; chops have no "key"
 
 
 def _unique_name(base, used_names):
@@ -61,6 +62,45 @@ def build_scale_program(sample_path, root_pc, mode, out_dir, program_name,
     pgm_path = out_dir / f"{program_name}.PGM"
     pgm.write_program(buf, pgm_path)
     return pgm_path
+
+
+def build_chop_program(formatted_audio, markers, out_dir, program_name,
+                        progress=None, play_mode=PLAY_MODE_ONE_SHOT):
+    """
+    Slice `formatted_audio` (already run through audio.format_for_mpc) at the
+    given marker fractions (0..1, sorted or not) into chops, trim silence off
+    each, and assign them to pads starting at pad 1, continuing across banks
+    up to 64 pads. No pitch-shifting -- chops play at their original pitch.
+    Returns (pgm_path, dropped_count) so the caller can warn if there were
+    more chops than pads.
+    """
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    ranges = waveform.chop_boundaries(markers, formatted_audio.shape[0])
+    dropped = max(0, len(ranges) - pgm.PAD_COUNT)
+    ranges = ranges[:pgm.PAD_COUNT]
+
+    buf = pgm.load_template()
+    pgm.clear_all_pads(buf)
+
+    used_names = set()
+    total = len(ranges)
+    for pad_idx, (start, end) in enumerate(ranges):
+        segment = audio.trim_silence(formatted_audio[start:end])
+        name = _unique_name(pgm.sanitize_sample_name(f"CHOP{pad_idx + 1}"), used_names)
+        audio.write_wav(Path(out_dir) / f"{name}.WAV", segment)
+        pgm.set_sample_slot(buf, pad_idx, 0, name, level=100,
+                             range_lower=FULL_VELOCITY[0], range_upper=FULL_VELOCITY[1],
+                             play_mode=play_mode)
+        pgm.set_pad_midi_note(buf, pad_idx, min(127, CHOP_BASE_MIDI_NOTE + pad_idx))
+        if progress:
+            progress(pad_idx + 1, total)
+
+    pgm.rebuild_note_pad_table(buf)
+    pgm_path = out_dir / f"{program_name}.PGM"
+    pgm.write_program(buf, pgm_path)
+    return pgm_path, dropped
 
 
 def build_chord_program(sample_path, root_pc, mode, row_size, out_dir, program_name,
