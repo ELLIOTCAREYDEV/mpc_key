@@ -3,19 +3,47 @@
 NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 
 SCALE_INTERVALS = {
-    "major": [0, 2, 4, 5, 7, 9, 11],
-    "minor": [0, 2, 3, 5, 7, 8, 10],
+    "major":      [0, 2, 4, 5, 7, 9, 11],   # Ionian
+    "dorian":     [0, 2, 3, 5, 7, 9, 10],
+    "phrygian":   [0, 1, 3, 5, 7, 8, 10],
+    "lydian":     [0, 2, 4, 6, 7, 9, 11],
+    "mixolydian": [0, 2, 4, 5, 7, 9, 10],
+    "minor":      [0, 2, 3, 5, 7, 8, 10],   # Aeolian
+    "locrian":    [0, 1, 3, 5, 6, 8, 10],
+}
+MODE_ORDER = ["major", "dorian", "phrygian", "lydian", "mixolydian", "minor", "locrian"]
+MODE_ABBREV = {
+    "major": "MAJ", "dorian": "DOR", "phrygian": "PHR", "lydian": "LYD",
+    "mixolydian": "MIX", "minor": "MIN", "locrian": "LOC",
 }
 
-# Diatonic triad quality per scale degree (0-indexed), and Roman numeral label.
-TRIAD_QUALITY = {
-    "major": ["maj", "min", "min", "maj", "maj", "min", "dim"],
-    "minor": ["min", "dim", "maj", "min", "min", "maj", "maj"],
-}
-ROMAN_NUMERAL = {
-    "major": ["I", "ii", "iii", "IV", "V", "vi", "vii"],
-    "minor": ["i", "ii", "III", "iv", "v", "VI", "VII"],
-}
+BASE_NUMERALS = ["I", "II", "III", "IV", "V", "VI", "VII"]
+
+
+def _triad_quality_and_numeral(intervals, degree_in_oct):
+    """
+    Derive a diatonic triad's quality and Roman numeral straight from the
+    scale's own interval pattern, rather than hand-authoring a table per
+    mode (easy to transcribe wrong, and doesn't scale to new modes).
+    """
+    n = len(intervals)
+
+    def abs_semitone(deg):
+        octave, pos = divmod(deg, n)
+        return 12 * octave + intervals[pos]
+
+    root = abs_semitone(degree_in_oct)
+    third = abs_semitone(degree_in_oct + 2) - root
+    fifth = abs_semitone(degree_in_oct + 4) - root
+    numeral = BASE_NUMERALS[degree_in_oct]
+
+    if (third, fifth) == (4, 7):
+        return "maj", numeral
+    if (third, fifth) == (3, 7):
+        return "min", numeral.lower()
+    if (third, fifth) == (3, 6):
+        return "dim", numeral.lower()
+    return "aug", numeral  # not hit by any of the 7 natural modes; safety fallback
 
 ROW4_DEGREES = [0, 3, 4, 5]
 ROW8_DEGREES = [0, 1, 2, 3, 4, 5, 6, 7]  # 7 = root chord, one octave up
@@ -76,7 +104,7 @@ def degree_to_midi(ref_midi, root_pc, mode, degree_offset):
     the scale's degree-0 (root) occurrence nearest ref_midi -> MIDI note.
     """
     intervals = SCALE_INTERVALS[mode]
-    octave_offset, degree_in_oct = divmod(degree_offset, 7)
+    octave_offset, degree_in_oct = divmod(degree_offset, len(intervals))
     return ref_midi + 12 * octave_offset + intervals[degree_in_oct]
 
 
@@ -93,8 +121,9 @@ def chord_notes(ref_midi, root_pc, mode, degree_offset):
 
 def chord_label(mode, degree_offset):
     """Roman-numeral + quality label for display/filenames, e.g. 'IV_maj'."""
-    degree_in_oct = degree_offset % 7
-    roman = ROMAN_NUMERAL[mode][degree_in_oct]
-    quality = TRIAD_QUALITY[mode][degree_in_oct]
-    octave_tag = "_8ve" if degree_offset >= 7 else ""
+    intervals = SCALE_INTERVALS[mode]
+    scale_len = len(intervals)
+    degree_in_oct = degree_offset % scale_len
+    quality, roman = _triad_quality_and_numeral(intervals, degree_in_oct)
+    octave_tag = "_8ve" if degree_offset >= scale_len else ""
     return f"{roman}{octave_tag}_{quality}"

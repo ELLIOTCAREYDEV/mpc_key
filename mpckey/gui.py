@@ -52,10 +52,13 @@ class App:
         key_frame.grid(row=row, column=0, columnspan=2, sticky="w")
         ttk.OptionMenu(key_frame, self.key_root, self.key_root.get(), *theory.NOTE_NAMES,
                        command=self._on_key_changed).pack(side="left")
-        ttk.Radiobutton(key_frame, text="Major", variable=self.key_mode, value="major",
-                         command=self._on_key_changed).pack(side="left", padx=(10, 0))
-        ttk.Radiobutton(key_frame, text="Minor", variable=self.key_mode, value="minor",
-                         command=self._on_key_changed).pack(side="left")
+        mode_menu = ttk.OptionMenu(key_frame, self.key_mode, self.key_mode.get())
+        menu = mode_menu["menu"]
+        menu.delete(0, "end")
+        for mode_key in theory.MODE_ORDER:
+            menu.add_command(label=mode_key.capitalize(),
+                              command=lambda m=mode_key: self._select_mode(m))
+        mode_menu.pack(side="left", padx=(10, 0))
         row += 1
 
         ttk.Separator(frame).grid(row=row, column=0, columnspan=2, sticky="ew", pady=8)
@@ -150,6 +153,10 @@ class App:
     def _toggle_manual_root(self):
         self.manual_root_entry.config(state="disabled" if self.auto_root.get() else "normal")
 
+    def _select_mode(self, mode_key):
+        self.key_mode.set(mode_key)
+        self._on_key_changed()
+
     def _sample_tag(self, max_len=14):
         stem = Path(self.sample_path.get()).stem if self.sample_path.get() else ""
         cleaned = "".join(c for c in stem.upper() if c.isalnum())
@@ -160,7 +167,7 @@ class App:
             return
         sample_tag = self._sample_tag()
         key_tag = self.key_root.get().replace("#", "S")
-        mode_tag = "MAJ" if self.key_mode.get() == "major" else "MIN"
+        mode_tag = theory.MODE_ABBREV[self.key_mode.get()]
         export_tag = {"scale": "SC", "chord4": "CH4", "chord8": "CH8"}[self.export_mode.get()]
         prefix = f"{sample_tag}_" if sample_tag else ""
         self.program_name.set(f"{prefix}{key_tag}{mode_tag}_{export_tag}")

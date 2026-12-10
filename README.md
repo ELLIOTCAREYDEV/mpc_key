@@ -18,9 +18,10 @@ installed the app still works fully via the "click to browse" fallback.
 ## Modes
 
 - **Full scale (64 pads)** — the dropped sample is pitched to every note of
-  the chosen major/minor scale, spread across every octave the 64-pad grid
-  (4 banks x 16 pads) can hold, centered near the sample's assumed root
-  pitch for the best audio quality.
+  the chosen scale, spread across every octave the 64-pad grid (4 banks x 16
+  pads) can hold, centered near the sample's assumed root pitch for the best
+  audio quality. All 7 church modes are selectable: Major (Ionian), Dorian,
+  Phrygian, Lydian, Mixolydian, Minor (Aeolian), and Locrian.
 - **Chord row (4 pads)** — pads 1-4 of bank A become the I-IV-V-vi chords of
   the key, each built by layering the sample at 4 pitches (root, third,
   fifth, octave) with full-velocity overlap so they sound together on one
