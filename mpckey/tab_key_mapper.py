@@ -63,7 +63,8 @@ class KeyMapperTab(ttk.Frame):
         self.bank_sample_paths = [tk.StringVar(value="") for _ in range(4)]
         self.bank_sample_display = [tk.StringVar(value="(none)") for _ in range(4)]
         self.pad_notes = {}  # pad_idx (0-63) -> midi_note, only for assigned pads
-        self.pad_buttons = {}  # pad_idx -> its ttk.Button, for updating displayed text
+        self.pad_vars = {}  # pad_idx -> its dropdown's StringVar
+        self.pad_comboboxes = {}  # pad_idx -> its ttk.Combobox, for refreshing available choices
         self.key_root = tk.StringVar(value="C")
         self.key_mode = tk.StringVar(value="major")
         self.export_mode = tk.StringVar(value="scale")
@@ -245,10 +246,14 @@ class KeyMapperTab(ttk.Frame):
             for r in range(4):
                 for c in range(4):
                     pad_idx = bank_idx * 16 + r * 4 + c
-                    btn = ttk.Button(grid_frame, text="–", width=5,
-                                      command=lambda p=pad_idx: self._open_note_picker(p))
-                    btn.grid(row=r, column=c, padx=1, pady=1)
-                    self.pad_buttons[pad_idx] = btn
+                    var = tk.StringVar(value="–")
+                    combo = ttk.Combobox(grid_frame, textvariable=var, state="readonly", width=5)
+                    combo.grid(row=r, column=c, padx=1, pady=1)
+                    combo.bind("<<ComboboxSelected>>", lambda e, p=pad_idx: self._on_pad_note_selected(p))
+                    self.pad_vars[pad_idx] = var
+                    self.pad_comboboxes[pad_idx] = combo
+
+        self._refresh_pad_note_choices()
 
     def _update_mode_visibility(self):
         is_custom = self.export_mode.get() == "custom"
@@ -281,6 +286,7 @@ class KeyMapperTab(ttk.Frame):
 
     def _on_key_changed(self, *_args):
         self._update_mode_visibility()
+        self._refresh_pad_note_choices()
         if self._auto_name_dirty:
             return
         sample_tag = self._sample_tag()
@@ -330,49 +336,37 @@ class KeyMapperTab(ttk.Frame):
         if path:
             self._set_bank_sample(bank_idx, path)
 
-    def _open_note_picker(self, pad_idx):
-        bank_idx = pad_idx // 16
-        if not self.bank_sample_paths[bank_idx].get():
-            messagebox.showinfo("No sample for this bank",
-                                 f"Drop a sample into Bank {chr(65 + bank_idx)} first.")
-            return
-
+    def _refresh_pad_note_choices(self):
+        """
+        Recomputes the current key/scale's note list and pushes it into
+        every pad's dropdown -- called on construction and whenever the key
+        or mode changes, so the choices on offer always match. A pad
+        already assigned a note keeps it even if that note isn't in the
+        freshly recomputed list; it just won't be a pickable option until
+        reassigned.
+        """
         root_pc = theory.note_name_to_pc(self.key_root.get())
         mode = self.key_mode.get()
         ref_midi = theory.nearest_root_midi(root_pc)
         notes = theory.scale_window(root_pc, mode, ref_midi, count=pgm.PAD_COUNT)
         note_names = [theory.midi_to_name(n) for n in notes]
 
-        popup = tk.Toplevel(self)
-        popup.title(f"Pad {pad_idx % 16 + 1} note")
-        popup.transient(self.winfo_toplevel())
-        ttk.Label(popup, text=f"Note for Bank {chr(65 + bank_idx)} pad {pad_idx % 16 + 1}:").pack(
-            padx=10, pady=(10, 4))
+        self._scale_notes_by_name = dict(zip(note_names, notes))
+        choices = ["–"] + note_names
+        for combo in self.pad_comboboxes.values():
+            combo["values"] = choices
 
-        current = self.pad_notes.get(pad_idx)
-        current_name = theory.midi_to_name(current) if current is not None else note_names[len(note_names) // 2]
-        selected = tk.StringVar(value=current_name)
-        ttk.Combobox(popup, textvariable=selected, values=note_names, state="readonly", width=10).pack(
-            padx=10, pady=4)
-
-        btn_frame = ttk.Frame(popup)
-        btn_frame.pack(pady=(4, 10))
-
-        def assign():
-            name = selected.get()
-            midi = notes[note_names.index(name)]
-            self.pad_notes[pad_idx] = midi
-            self.pad_buttons[pad_idx].config(text=name)
-            popup.destroy()
-
-        def clear():
+    def _on_pad_note_selected(self, pad_idx):
+        name = self.pad_vars[pad_idx].get()
+        if name == "–":
             self.pad_notes.pop(pad_idx, None)
-            self.pad_buttons[pad_idx].config(text="–")
-            popup.destroy()
-
-        ttk.Button(btn_frame, text="Assign", command=assign).pack(side="left", padx=4)
-        ttk.Button(btn_frame, text="Clear", command=clear).pack(side="left", padx=4)
-        ttk.Button(btn_frame, text="Cancel", command=popup.destroy).pack(side="left", padx=4)
+            return
+        bank_idx = pad_idx // 16
+        if not self.bank_sample_paths[bank_idx].get():
+            messagebox.showwarning("No sample for this bank",
+                                    f"Drop a sample into Bank {chr(65 + bank_idx)} too, "
+                                    "or this pad will be skipped at build time.")
+        self.pad_notes[pad_idx] = self._scale_notes_by_name[name]
 
     def _browse_output(self):
         path = filedialog.askdirectory(title="Choose output folder")
