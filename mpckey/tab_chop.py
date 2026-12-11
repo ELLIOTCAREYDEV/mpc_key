@@ -1,0 +1,299 @@
+"""Acapella Chopper tab: drop in a longer sample, chop it on a waveform view,
+and assign the chops to pads starting at pad 1."""
+
+import subprocess
+import sys
+import threading
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+import tkinter as tk
+
+from . import audio, build, pgm, waveform
+from .dnd import DND_FILES, HAVE_DND
+from .playback import Player
+from .tab_key_mapper import DEFAULT_OUTPUT_DIR
+
+CANVAS_WIDTH = 760
+CANVAS_HEIGHT = 160
+PLAYHEAD_POLL_MS = 50
+
+
+class ChopTab(ttk.Frame):
+    def __init__(self, parent):
+        super().__init__(parent)
+
+        self.sample_path = tk.StringVar()
+        self.force_mono = tk.BooleanVar(value=False)
+        self.play_mode = tk.StringVar(value="one_shot")
+        self.program_name = tk.StringVar(value="CHOP")
+        self.output_dir = tk.StringVar(value=str(DEFAULT_OUTPUT_DIR))
+        self.chop_count_text = tk.StringVar(value="0 chops")
+        self.status_text = tk.StringVar(value="Drop in an acapella, click the waveform to add chop points.")
+
+        self.audio_data = None  # formatted via audio.format_for_mpc once loaded
+        self.markers = []  # sorted list of fractions (0..1)
+        self.player = Player()
+
+        self._auto_name_dirty = False
+        self._build_ui()
+
+    # -- UI construction -----------------------------------------------
+
+    def _build_ui(self):
+        pad = {"padx": 10, "pady": 6}
+        frame = ttk.Frame(self)
+        frame.pack(fill="both", expand=True, **pad)
+
+        row = 0
+
+        ttk.Label(frame, text="Acapella", font=("", 11, "bold")).grid(row=row, column=0, sticky="w")
+        row += 1
+        self.drop_zone = tk.Label(frame, text="Drag an audio file here, or click to browse",
+                                   relief="groove", width=90, height=3, bg="#f0f0f0", fg="#444")
+        self.drop_zone.grid(row=row, column=0, columnspan=2, sticky="ew")
+        self.drop_zone.bind("<Button-1>", lambda e: self._browse_sample())
+        if HAVE_DND:
+            self.drop_zone.drop_target_register(DND_FILES)
+            self.drop_zone.dnd_bind("<<Drop>>", self._on_drop)
+        row += 1
+        ttk.Label(frame, textvariable=self.sample_path, foreground="#006600").grid(
+            row=row, column=0, columnspan=2, sticky="w")
+        row += 1
+
+        ttk.Separator(frame).grid(row=row, column=0, columnspan=2, sticky="ew", pady=8)
+        row += 1
+
+        ttk.Label(frame, text="Waveform — click to add/remove a chop point",
+                  font=("", 11, "bold")).grid(row=row, column=0, columnspan=2, sticky="w")
+        row += 1
+        self.canvas = tk.Canvas(frame, width=CANVAS_WIDTH, height=CANVAS_HEIGHT, bg="#111111",
+                                 highlightthickness=0)
+        self.canvas.grid(row=row, column=0, columnspan=2, sticky="w")
+        self.canvas.bind("<Button-1>", self._on_canvas_click)
+        row += 1
+
+        controls_frame = ttk.Frame(frame)
+        controls_frame.grid(row=row, column=0, columnspan=2, sticky="w", pady=(4, 0))
+        ttk.Button(controls_frame, text="Play", command=self._on_play).pack(side="left")
+        ttk.Button(controls_frame, text="Stop", command=self._on_stop).pack(side="left", padx=(6, 0))
+        ttk.Button(controls_frame, text="Clear Markers", command=self._on_clear_markers).pack(
+            side="left", padx=(6, 0))
+        ttk.Label(controls_frame, textvariable=self.chop_count_text).pack(side="left", padx=(16, 0))
+        row += 1
+
+        ttk.Separator(frame).grid(row=row, column=0, columnspan=2, sticky="ew", pady=8)
+        row += 1
+
+        ttk.Checkbutton(frame, text="Convert to mono (downmix stereo samples)",
+                         variable=self.force_mono, command=self._on_mono_toggled).grid(
+            row=row, column=0, columnspan=2, sticky="w")
+        row += 1
+
+        play_mode_frame = ttk.Frame(frame)
+        play_mode_frame.grid(row=row, column=0, columnspan=2, sticky="w")
+        ttk.Label(play_mode_frame, text="Play mode:").pack(side="left")
+        ttk.Radiobutton(play_mode_frame, text="One Shot", variable=self.play_mode,
+                         value="one_shot").pack(side="left", padx=(8, 0))
+        ttk.Radiobutton(play_mode_frame, text="Note On", variable=self.play_mode,
+                         value="note_on").pack(side="left", padx=(8, 0))
+        row += 1
+
+        ttk.Separator(frame).grid(row=row, column=0, columnspan=2, sticky="ew", pady=8)
+        row += 1
+
+        ttk.Label(frame, text="Program name").grid(row=row, column=0, sticky="w")
+        row += 1
+        self.program_entry = ttk.Entry(frame, textvariable=self.program_name, width=40)
+        self.program_entry.grid(row=row, column=0, columnspan=2, sticky="w")
+        self.program_entry.bind("<KeyRelease>", lambda e: setattr(self, "_auto_name_dirty", True))
+        row += 1
+
+        ttk.Label(frame, text="Output folder").grid(row=row, column=0, sticky="w")
+        row += 1
+        out_frame = ttk.Frame(frame)
+        out_frame.grid(row=row, column=0, columnspan=2, sticky="w")
+        ttk.Entry(out_frame, textvariable=self.output_dir, width=40).pack(side="left")
+        ttk.Button(out_frame, text="Browse…", command=self._browse_output).pack(side="left", padx=(6, 0))
+        row += 1
+
+        ttk.Separator(frame).grid(row=row, column=0, columnspan=2, sticky="ew", pady=8)
+        row += 1
+
+        self.build_button = ttk.Button(frame, text="Chop && Assign", command=self._on_build)
+        self.build_button.grid(row=row, column=0, sticky="w")
+        self.open_folder_button = ttk.Button(frame, text="Open Folder…",
+                                              command=self._open_output_folder, state="disabled")
+        self.open_folder_button.grid(row=row, column=1, sticky="w")
+        row += 1
+
+        self.progress = ttk.Progressbar(frame, length=CANVAS_WIDTH, mode="determinate")
+        self.progress.grid(row=row, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        row += 1
+
+        ttk.Label(frame, textvariable=self.status_text, wraplength=CANVAS_WIDTH).grid(
+            row=row, column=0, columnspan=2, sticky="w", pady=(4, 0))
+
+    # -- Sample loading --------------------------------------------------
+
+    def _sample_tag(self, max_len=10):
+        stem = Path(self.sample_path.get()).stem if self.sample_path.get() else ""
+        cleaned = "".join(c for c in stem.upper() if c.isalnum())
+        return cleaned[:max_len]
+
+    def _update_program_name(self):
+        if self._auto_name_dirty:
+            return
+        sample_tag = self._sample_tag()
+        prefix = f"{sample_tag}_" if sample_tag else ""
+        self.program_name.set(f"{prefix}CHOP")
+
+    def _load_audio(self, path):
+        try:
+            self.audio_data, _sr = audio.format_for_mpc(path, force_mono=self.force_mono.get())
+        except Exception as exc:
+            messagebox.showerror("Couldn't load sample", str(exc))
+            self.audio_data = None
+            return
+        self._redraw()
+        self._update_chop_count()
+
+    def _on_new_sample(self, path):
+        self.sample_path.set(path)
+        self.markers = []
+        self._auto_name_dirty = False
+        self._update_program_name()
+        self._load_audio(path)
+
+    def _on_drop(self, event):
+        path = event.data.strip("{}")
+        self._on_new_sample(path)
+
+    def _browse_sample(self):
+        path = filedialog.askopenfilename(
+            title="Choose an acapella",
+            filetypes=[("Audio files", "*.wav *.aif *.aiff *.flac"), ("All files", "*.*")],
+        )
+        if path:
+            self._on_new_sample(path)
+
+    def _on_mono_toggled(self):
+        if self.sample_path.get():
+            self._load_audio(self.sample_path.get())
+
+    def _browse_output(self):
+        path = filedialog.askdirectory(title="Choose output folder")
+        if path:
+            self.output_dir.set(path)
+
+    def _open_output_folder(self):
+        target = getattr(self, "_last_output_path", None)
+        if target and target.exists():
+            if sys.platform == "darwin":
+                subprocess.run(["open", str(target)])
+            else:
+                subprocess.run(["xdg-open", str(target)])
+
+    # -- Waveform / markers -----------------------------------------------
+
+    def _redraw(self):
+        self.canvas.delete("all")
+        if self.audio_data is not None:
+            waveform.draw_waveform(self.canvas, self.audio_data, CANVAS_WIDTH, CANVAS_HEIGHT)
+        waveform.draw_markers(self.canvas, self.markers, CANVAS_WIDTH, CANVAS_HEIGHT)
+
+    def _update_chop_count(self):
+        if self.audio_data is None:
+            self.chop_count_text.set("0 chops")
+            return
+        ranges = waveform.chop_boundaries(self.markers, self.audio_data.shape[0])
+        suffix = " (only first 64 will be assigned)" if len(ranges) > pgm.PAD_COUNT else ""
+        self.chop_count_text.set(f"{len(ranges)} chops{suffix}")
+
+    def _on_canvas_click(self, event):
+        if self.audio_data is None:
+            return
+        fraction = max(0.0, min(1.0, event.x / CANVAS_WIDTH))
+        self.markers = waveform.toggle_marker(self.markers, fraction, CANVAS_WIDTH)
+        self._redraw()
+        self._update_chop_count()
+
+    def _on_clear_markers(self):
+        self.markers = []
+        self._redraw()
+        self._update_chop_count()
+
+    # -- Playback ---------------------------------------------------------
+
+    def _on_play(self):
+        if self.audio_data is None:
+            return
+        self.player.play(self.audio_data)
+        self._poll_playhead()
+
+    def _on_stop(self):
+        self.player.stop()
+        self.canvas.delete("playhead")
+
+    def _poll_playhead(self):
+        if not self.player.is_playing():
+            self.canvas.delete("playhead")
+            return
+        fraction = self.player.elapsed_seconds() / self.player.duration_seconds()
+        waveform.draw_playhead(self.canvas, fraction, CANVAS_WIDTH, CANVAS_HEIGHT)
+        self.after(PLAYHEAD_POLL_MS, self._poll_playhead)
+
+    # -- Build --------------------------------------------------------------
+
+    def _on_build(self):
+        if self.audio_data is None:
+            messagebox.showwarning("No sample", "Drag in or browse to an acapella first.")
+            return
+
+        program_name = self.program_name.get().strip() or "MPC_CHOP"
+        output_dir = Path(self.output_dir.get().strip()) / program_name
+        play_mode = (build.PLAY_MODE_ONE_SHOT if self.play_mode.get() == "one_shot"
+                     else build.PLAY_MODE_NOTE_ON)
+        audio_data = self.audio_data
+        markers = list(self.markers)
+        sample_name = self._sample_tag() or "CHOP"
+
+        self.build_button.config(state="disabled")
+        self.open_folder_button.config(state="disabled")
+        self.progress.config(value=0)
+        self.status_text.set("Chopping…")
+
+        thread = threading.Thread(
+            target=self._run_build,
+            args=(audio_data, markers, output_dir, program_name, play_mode, sample_name),
+            daemon=True,
+        )
+        thread.start()
+
+    def _run_build(self, audio_data, markers, output_dir, program_name, play_mode, sample_name):
+        def progress(done, total):
+            self.after(0, lambda: self.progress.config(value=100 * done / total))
+
+        try:
+            pgm_path, dropped = build.build_chop_program(
+                audio_data, markers, output_dir, program_name, progress, play_mode, sample_name)
+        except Exception as exc:
+            self.after(0, lambda: self._on_build_error(exc))
+            return
+
+        self.after(0, lambda: self._on_build_done(pgm_path, dropped))
+
+    def _on_build_done(self, pgm_path, dropped):
+        self._last_output_path = pgm_path.parent
+        self.build_button.config(state="normal")
+        self.open_folder_button.config(state="normal")
+        self.progress.config(value=100)
+        self.status_text.set(f"Done. Wrote {pgm_path.name} and samples to:\n{pgm_path.parent}")
+        if dropped:
+            messagebox.showwarning(
+                "Some chops dropped",
+                f"{dropped} chop(s) past the 64th pad were dropped — only the first 64 were assigned.")
+
+    def _on_build_error(self, exc):
+        self.build_button.config(state="normal")
+        self.status_text.set("Chop & Assign failed — see error dialog.")
+        messagebox.showerror("Chop & Assign failed", str(exc))

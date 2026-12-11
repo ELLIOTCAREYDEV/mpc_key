@@ -1,7 +1,10 @@
 # MPC1000 Key Mapper
 
-Drop in one sample, pick a key, and get back a folder with pitched `.WAV`
-samples plus a `.PGM` program ready to load on an Akai MPC1000.
+Two tools in one window for building Akai MPC1000 programs: drop in one
+sample, pick a key, and get back a folder with pitched `.WAV` samples plus a
+`.PGM` program (**Key Mapper** tab) — or drop in a longer acapella, chop it
+up on a waveform view, and assign the chops to pads (**Acapella Chopper**
+tab). Both produce a folder ready to load straight onto an MPC1000.
 
 ## Setup
 
@@ -51,6 +54,18 @@ via System Settings > Privacy & Security.
 By default the sample's own root pitch is assumed to match the key (at the
 octave nearest middle C) — override it under "Sample's root note" if your
 stab was recorded at a different pitch.
+
+## Acapella Chopper
+
+Drop in a longer acapella (or any longer one-shot source), then click
+directly on the waveform to add a chop point — click again near an existing
+one to remove it. Play/Stop plays the whole file with a moving playhead so
+you can find phrase boundaries by ear. Chops are assigned to pads starting
+at pad 1 (continuing into further banks, up to 64 — any beyond that are
+dropped with a warning), each trimmed of leading/trailing silence to keep
+file sizes down, using the same mono and One Shot/Note On choices as the Key
+Mapper tab. There's no pitch-shifting here — each chop plays at its
+original pitch.
 
 ## Notes
 

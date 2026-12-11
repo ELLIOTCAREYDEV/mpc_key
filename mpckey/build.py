@@ -3,11 +3,12 @@ renders the pitched WAV files and writes the matching .PGM program."""
 
 from pathlib import Path
 
-from . import audio, pgm, theory
+from . import audio, pgm, theory, waveform
 
 PLAY_MODE_ONE_SHOT = 0
 PLAY_MODE_NOTE_ON = 1
 FULL_VELOCITY = (0, 127)  # (range_lower, range_upper)
+CHOP_BASE_MIDI_NOTE = 36  # arbitrary ascending-chromatic base; chops have no "key"
 
 
 def _unique_name(base, used_names):
@@ -18,6 +19,20 @@ def _unique_name(base, used_names):
         name = f"{base}{n}"
     used_names.add(name)
     return name
+
+
+def _program_sample_label(program_name, item_tag):
+    """
+    Combine a program-specific tag with an item tag (note name, chord slot,
+    chop index) so same-named samples from different programs don't
+    collide if their WAVs end up copied into the same folder on the
+    MPC1000 -- the program tag is sized dynamically so the item tag (the
+    actual identifying info) is never the part cut by the 16-char hardware
+    sample-name limit.
+    """
+    reserve = len(item_tag) + 1  # +1 for the separator
+    program_tag = pgm.sanitize_sample_name(program_name)[:max(1, 16 - reserve)]
+    return pgm.sanitize_sample_name(f"{program_tag}_{item_tag}")
 
 
 def _write_pitched_sample(base_audio, semitone_shift, out_dir, label, used_names):
@@ -48,7 +63,7 @@ def build_scale_program(sample_path, root_pc, mode, out_dir, program_name,
     used_names = set()
     total = len(notes)
     for pad_idx, note in enumerate(notes):
-        label = theory.midi_to_name(note)
+        label = _program_sample_label(program_name, theory.midi_to_name(note))
         name = _write_pitched_sample(base_audio, note - ref_midi, out_dir, label, used_names)
         pgm.set_sample_slot(buf, pad_idx, 0, name, level=100,
                              range_lower=FULL_VELOCITY[0], range_upper=FULL_VELOCITY[1],
@@ -61,6 +76,51 @@ def build_scale_program(sample_path, root_pc, mode, out_dir, program_name,
     pgm_path = out_dir / f"{program_name}.PGM"
     pgm.write_program(buf, pgm_path)
     return pgm_path
+
+
+def build_chop_program(formatted_audio, markers, out_dir, program_name,
+                        progress=None, play_mode=PLAY_MODE_ONE_SHOT, sample_name="CHOP"):
+    """
+    Slice `formatted_audio` (already run through audio.format_for_mpc) at the
+    given marker fractions (0..1, sorted or not) into chops, trim silence off
+    each, and assign them to pads starting at pad 1, continuing across banks
+    up to 64 pads. No pitch-shifting -- chops play at their original pitch.
+
+    `sample_name` is a short tag identifying the source acapella (e.g. its
+    filename), baked into each chop's own name so the reference survives
+    even if `program_name` is later renamed to something unrelated.
+
+    Returns (pgm_path, dropped_count) so the caller can warn if there were
+    more chops than pads.
+    """
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    ranges = waveform.chop_boundaries(markers, formatted_audio.shape[0])
+    dropped = max(0, len(ranges) - pgm.PAD_COUNT)
+    ranges = ranges[:pgm.PAD_COUNT]
+
+    buf = pgm.load_template()
+    pgm.clear_all_pads(buf)
+
+    used_names = set()
+    total = len(ranges)
+    for pad_idx, (start, end) in enumerate(ranges):
+        segment = audio.trim_silence(formatted_audio[start:end])
+        label = _program_sample_label(program_name, f"{sample_name}{pad_idx + 1}")
+        name = _unique_name(label, used_names)
+        audio.write_wav(Path(out_dir) / f"{name}.WAV", segment)
+        pgm.set_sample_slot(buf, pad_idx, 0, name, level=100,
+                             range_lower=FULL_VELOCITY[0], range_upper=FULL_VELOCITY[1],
+                             play_mode=play_mode)
+        pgm.set_pad_midi_note(buf, pad_idx, min(127, CHOP_BASE_MIDI_NOTE + pad_idx))
+        if progress:
+            progress(pad_idx + 1, total)
+
+    pgm.rebuild_note_pad_table(buf)
+    pgm_path = out_dir / f"{program_name}.PGM"
+    pgm.write_program(buf, pgm_path)
+    return pgm_path, dropped
 
 
 def build_chord_program(sample_path, root_pc, mode, row_size, out_dir, program_name,
@@ -90,7 +150,8 @@ def build_chord_program(sample_path, root_pc, mode, row_size, out_dir, program_n
         root_n, third_n, fifth_n, octave_n = theory.chord_notes(ref_midi, root_pc, mode, degree)
         chord_tag = theory.chord_label(mode, degree)
         for slot_idx, note in enumerate((root_n, third_n, fifth_n, octave_n)):
-            label = f"P{pad_idx + 1}_{chord_tag}_{slot_idx}"
+            item_tag = f"P{pad_idx + 1}_{chord_tag}_{slot_idx}"
+            label = _program_sample_label(program_name, item_tag)
             name = _write_pitched_sample(base_audio, note - ref_midi, out_dir, label, used_names)
             pgm.set_sample_slot(buf, pad_idx, slot_idx, name, level=90,
                                  range_lower=FULL_VELOCITY[0], range_upper=FULL_VELOCITY[1],

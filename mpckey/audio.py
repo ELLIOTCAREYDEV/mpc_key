@@ -105,3 +105,22 @@ def render_pitched(data, semitone_shift):
 
 def write_wav(path, data, sample_rate=MPC_SAMPLE_RATE):
     sf.write(str(path), data, sample_rate, subtype="PCM_16")
+
+
+def trim_silence(data, threshold_db=-40.0, pad_ms=10.0, sample_rate=MPC_SAMPLE_RATE):
+    """
+    Trim leading/trailing silence based on an amplitude threshold, keeping a
+    little padding so attacks aren't clipped. Keeps a chop tight (and its
+    file small) without touching the audible content in between.
+    """
+    threshold = 10 ** (threshold_db / 20)
+    envelope = np.abs(data) if data.ndim == 1 else np.abs(data).max(axis=1)
+
+    above = np.where(envelope >= threshold)[0]
+    if len(above) == 0:
+        return data  # all silence -- nothing sensible to trim to
+
+    pad_samples = int(pad_ms / 1000 * sample_rate)
+    start = max(0, above[0] - pad_samples)
+    end = min(len(data), above[-1] + 1 + pad_samples)
+    return data[start:end]
