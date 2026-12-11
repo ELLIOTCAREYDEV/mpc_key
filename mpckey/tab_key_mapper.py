@@ -65,6 +65,8 @@ class KeyMapperTab(ttk.Frame):
         self.pad_notes = {}  # pad_idx (0-63) -> midi_note, only for assigned pads
         self.pad_vars = {}  # pad_idx -> its dropdown's StringVar
         self.pad_comboboxes = {}  # pad_idx -> its ttk.Combobox, for refreshing available choices
+        self.copy_from_bank = tk.StringVar(value="A")
+        self.copy_to_bank = tk.StringVar(value="B")
         self.key_root = tk.StringVar(value="C")
         self.key_mode = tk.StringVar(value="major")
         self.export_mode = tk.StringVar(value="scale")
@@ -226,9 +228,21 @@ class KeyMapperTab(ttk.Frame):
     def _build_custom_section(self, parent):
         for col in range(4):
             parent.columnconfigure(col, weight=1)
+
+        bank_letters = [chr(65 + i) for i in range(4)]
+        copy_frame = ttk.Frame(parent)
+        copy_frame.grid(row=0, column=0, columnspan=4, pady=(0, 8))
+        ttk.Label(copy_frame, text="Copy notes from Bank").pack(side="left")
+        ttk.OptionMenu(copy_frame, self.copy_from_bank, self.copy_from_bank.get(),
+                       *bank_letters).pack(side="left", padx=(4, 4))
+        ttk.Label(copy_frame, text="to Bank").pack(side="left")
+        ttk.OptionMenu(copy_frame, self.copy_to_bank, self.copy_to_bank.get(),
+                       *bank_letters).pack(side="left", padx=(4, 4))
+        ttk.Button(copy_frame, text="Copy", command=self._on_copy_bank_notes).pack(side="left", padx=(6, 0))
+
         for bank_idx in range(4):
             bank_frame = ttk.Frame(parent)
-            bank_frame.grid(row=0, column=bank_idx, padx=4, sticky="n")
+            bank_frame.grid(row=1, column=bank_idx, padx=4, sticky="n")
 
             ttk.Label(bank_frame, text=f"Bank {chr(65 + bank_idx)}", font=("", 10, "bold")).pack()
             drop = tk.Label(bank_frame, text="Drop sample\nor click", relief="groove", width=14,
@@ -367,6 +381,26 @@ class KeyMapperTab(ttk.Frame):
                                     f"Drop a sample into Bank {chr(65 + bank_idx)} too, "
                                     "or this pad will be skipped at build time.")
         self.pad_notes[pad_idx] = self._scale_notes_by_name[name]
+
+    def _on_copy_bank_notes(self):
+        from_idx = ord(self.copy_from_bank.get()) - ord("A")
+        to_idx = ord(self.copy_to_bank.get()) - ord("A")
+        if from_idx == to_idx:
+            return
+
+        for offset in range(16):
+            src_pad = from_idx * 16 + offset
+            dst_pad = to_idx * 16 + offset
+            note = self.pad_notes.get(src_pad)
+            if note is not None:
+                self.pad_notes[dst_pad] = note
+                self.pad_vars[dst_pad].set(theory.midi_to_name(note))
+            else:
+                self.pad_notes.pop(dst_pad, None)
+                self.pad_vars[dst_pad].set("–")
+
+        self.status_text.set(
+            f"Copied Bank {self.copy_from_bank.get()}'s note layout to Bank {self.copy_to_bank.get()}.")
 
     def _browse_output(self):
         path = filedialog.askdirectory(title="Choose output folder")
