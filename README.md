@@ -55,17 +55,43 @@ By default the sample's own root pitch is assumed to match the key (at the
 octave nearest middle C) — override it under "Sample's root note" if your
 stab was recorded at a different pitch.
 
+Both tabs let you set each pad's **Output** routing: the main Stereo bus,
+a pair (1-2 or 3-4), or one individual mono output (Channel 1-4) — the
+single-channel options are meant for a mono sample (naturally mono, or via
+"Convert to mono"); routing a stereo sample to a single channel will just
+play whatever that file's own channel is.
+
 ## Acapella Chopper
 
 Drop in a longer acapella (or any longer one-shot source), then click
 directly on the waveform to add a chop point — click again near an existing
 one to remove it. Play/Stop plays the whole file with a moving playhead so
-you can find phrase boundaries by ear. Chops are assigned to pads starting
-at pad 1 (continuing into further banks, up to 64 — any beyond that are
-dropped with a warning), each trimmed of leading/trailing silence to keep
-file sizes down, using the same mono and One Shot/Note On choices as the Key
-Mapper tab. There's no pitch-shifting here — each chop plays at its
-original pitch.
+you can find phrase boundaries by ear; Zoom In/Out plus the scrollbar below
+the waveform let you get precise on longer files. Chops are assigned to pads
+starting at pad 1 (continuing into further banks, up to 64 — any beyond
+that are dropped with a warning), each trimmed of leading/trailing silence
+to keep file sizes down, using the same mono, One Shot/Note On, and Output
+choices as the Key Mapper tab. There's no pitch-shifting here — each chop
+plays at its original pitch.
+
+**Time-stretch to BPM** changes the tempo of the whole acapella (before
+chopping) without affecting pitch — a proper WSOLA time-stretch, not the
+"speed up and it gets higher-pitched" trick used elsewhere in this app.
+Enter the acapella's own BPM and the BPM you want it stretched to, then
+click Apply Stretch; leave either field blank for no stretch. This can take
+a few seconds on longer files since it runs a real analysis/resynthesis
+pass rather than a simple resample.
+
+**Detect** next to Source BPM fills it in automatically from the loaded
+acapella — an onset-novelty + autocorrelation estimate (not a proper beat
+tracker), tuned for vocals specifically: it pre-emphasizes higher
+frequencies to catch consonant/breath onsets that sustained vowels would
+otherwise drown out, and biases toward a faster tempo when the evidence
+supports it, to avoid the classic "exactly half-speed" mistake plain
+autocorrelation tends to make on anything without a drum track's sharp,
+regular transients. Still just a starting point, not a guarantee — a
+cappellas have no steady pulse to lock onto, so always sanity-check the
+number before stretching.
 
 ## Notes
 

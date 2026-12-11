@@ -7,10 +7,52 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 import tkinter as tk
 
-from . import build, theory
+from . import build, pgm, theory
 from .dnd import DND_FILES, HAVE_DND
 
+OUTPUT_CHOICES = [
+    ("stereo", "Stereo", pgm.OUTPUT_STEREO),
+    ("pair_1_2", "Pair 1-2", pgm.OUTPUT_PAIR_1_2),
+    ("pair_3_4", "Pair 3-4", pgm.OUTPUT_PAIR_3_4),
+    # Individual mono outputs -- only meaningful when the sample is mono
+    # (naturally, or via "Convert to mono"); a stereo sample routed to a
+    # single channel will just play whatever that file's own channel is.
+    ("channel_1", "Channel 1", pgm.OUTPUT_CHANNEL_1),
+    ("channel_2", "Channel 2", pgm.OUTPUT_CHANNEL_2),
+    ("channel_3", "Channel 3", pgm.OUTPUT_CHANNEL_3),
+    ("channel_4", "Channel 4", pgm.OUTPUT_CHANNEL_4),
+]
+OUTPUT_VALUE_BY_KEY = {key: value for key, _label, value in OUTPUT_CHOICES}
+OUTPUT_LABEL_BY_KEY = {key: label for key, label, _value in OUTPUT_CHOICES}
+
 DEFAULT_OUTPUT_DIR = Path.home() / "Desktop" / "MPC1000 Programs"
+
+
+def build_output_picker(parent, variable):
+    """
+    An "Output:" label + dropdown over OUTPUT_CHOICES, shared by both tabs
+    since there are too many choices (7, once individual mono channels are
+    included) to lay out as a row of radio buttons.
+
+    `variable` holds the canonical key (e.g. "channel_1"); a separate
+    display StringVar backs the button itself so it always shows the
+    pretty label ("Channel 1") rather than the raw key.
+    """
+    display_var = tk.StringVar(value=OUTPUT_LABEL_BY_KEY[variable.get()])
+
+    def select(key):
+        variable.set(key)
+        display_var.set(OUTPUT_LABEL_BY_KEY[key])
+
+    output_frame = ttk.Frame(parent)
+    ttk.Label(output_frame, text="Output:").pack(side="left")
+    menu_button = ttk.OptionMenu(output_frame, display_var, display_var.get())
+    menu = menu_button["menu"]
+    menu.delete(0, "end")
+    for key, label, _value in OUTPUT_CHOICES:
+        menu.add_command(label=label, command=lambda k=key: select(k))
+    menu_button.pack(side="left", padx=(8, 0))
+    return output_frame
 
 
 class KeyMapperTab(ttk.Frame):
@@ -24,6 +66,7 @@ class KeyMapperTab(ttk.Frame):
         self.auto_root = tk.BooleanVar(value=True)
         self.force_mono = tk.BooleanVar(value=False)
         self.play_mode = tk.StringVar(value="one_shot")
+        self.output_routing = tk.StringVar(value="stereo")
         self.manual_root_note = tk.StringVar(value="C3")
         self.program_name = tk.StringVar(value="CMAJ_SC")
         self.output_dir = tk.StringVar(value=str(DEFAULT_OUTPUT_DIR))
@@ -38,6 +81,8 @@ class KeyMapperTab(ttk.Frame):
         pad = {"padx": 10, "pady": 6}
         frame = ttk.Frame(self)
         frame.pack(fill="both", expand=True, **pad)
+        frame.columnconfigure(0, weight=1)
+        frame.columnconfigure(1, weight=1)
 
         row = 0
 
@@ -102,6 +147,9 @@ class KeyMapperTab(ttk.Frame):
                          value="note_on").pack(side="left", padx=(8, 0))
         row += 1
 
+        build_output_picker(frame, self.output_routing).grid(row=row, column=0, columnspan=2, sticky="w")
+        row += 1
+
         ttk.Separator(frame).grid(row=row, column=0, columnspan=2, sticky="ew", pady=8)
         row += 1
 
@@ -115,7 +163,7 @@ class KeyMapperTab(ttk.Frame):
             self.drop_zone.drop_target_register(DND_FILES)
             self.drop_zone.dnd_bind("<<Drop>>", self._on_drop)
         row += 1
-        ttk.Label(frame, textvariable=self.sample_path, foreground="#006600").grid(
+        ttk.Label(frame, textvariable=self.sample_path).grid(
             row=row, column=0, columnspan=2, sticky="w")
         row += 1
 
@@ -125,16 +173,17 @@ class KeyMapperTab(ttk.Frame):
         ttk.Label(frame, text="Program name").grid(row=row, column=0, sticky="w")
         row += 1
         self.program_entry = ttk.Entry(frame, textvariable=self.program_name, width=40)
-        self.program_entry.grid(row=row, column=0, columnspan=2, sticky="w")
+        self.program_entry.grid(row=row, column=0, columnspan=2, sticky="ew")
         self.program_entry.bind("<KeyRelease>", lambda e: setattr(self, "_auto_name_dirty", True))
         row += 1
 
         ttk.Label(frame, text="Output folder").grid(row=row, column=0, sticky="w")
         row += 1
         out_frame = ttk.Frame(frame)
-        out_frame.grid(row=row, column=0, columnspan=2, sticky="w")
-        ttk.Entry(out_frame, textvariable=self.output_dir, width=40).pack(side="left")
-        ttk.Button(out_frame, text="Browse…", command=self._browse_output).pack(side="left", padx=(6, 0))
+        out_frame.grid(row=row, column=0, columnspan=2, sticky="ew")
+        out_frame.columnconfigure(0, weight=1)
+        ttk.Entry(out_frame, textvariable=self.output_dir).grid(row=0, column=0, sticky="ew")
+        ttk.Button(out_frame, text="Browse…", command=self._browse_output).grid(row=0, column=1, padx=(6, 0))
         row += 1
 
         ttk.Separator(frame).grid(row=row, column=0, columnspan=2, sticky="ew", pady=8)
@@ -243,6 +292,7 @@ class KeyMapperTab(ttk.Frame):
         force_mono = self.force_mono.get()
         play_mode = (build.PLAY_MODE_ONE_SHOT if self.play_mode.get() == "one_shot"
                      else build.PLAY_MODE_NOTE_ON)
+        output = OUTPUT_VALUE_BY_KEY[self.output_routing.get()]
 
         self.build_button.config(state="disabled")
         self.open_folder_button.config(state="disabled")
@@ -252,13 +302,13 @@ class KeyMapperTab(ttk.Frame):
         thread = threading.Thread(
             target=self._run_build,
             args=(export_mode, sample, root_pc, mode, output_dir, program_name, sample_root_midi,
-                  force_mono, play_mode),
+                  force_mono, play_mode, output),
             daemon=True,
         )
         thread.start()
 
     def _run_build(self, export_mode, sample, root_pc, mode, output_dir, program_name,
-                    sample_root_midi, force_mono, play_mode):
+                    sample_root_midi, force_mono, play_mode, output):
         def progress(done, total):
             self.after(0, lambda: self.progress.config(value=100 * done / total))
 
@@ -266,12 +316,12 @@ class KeyMapperTab(ttk.Frame):
             if export_mode == "scale":
                 pgm_path = build.build_scale_program(
                     sample, root_pc, mode, output_dir, program_name, sample_root_midi, progress,
-                    force_mono, play_mode)
+                    force_mono, play_mode, output)
             else:
                 row_size = 4 if export_mode == "chord4" else 8
                 pgm_path = build.build_chord_program(
                     sample, root_pc, mode, row_size, output_dir, program_name, sample_root_midi,
-                    progress, force_mono, play_mode)
+                    progress, force_mono, play_mode, output)
         except Exception as exc:
             self.after(0, lambda: self._on_build_error(exc))
             return

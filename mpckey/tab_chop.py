@@ -11,11 +11,13 @@ import tkinter as tk
 from . import audio, build, pgm, waveform
 from .dnd import DND_FILES, HAVE_DND
 from .playback import Player
-from .tab_key_mapper import DEFAULT_OUTPUT_DIR
+from .tab_key_mapper import DEFAULT_OUTPUT_DIR, OUTPUT_VALUE_BY_KEY, build_output_picker
 
-CANVAS_WIDTH = 760
+CANVAS_WIDTH = 760  # visible width; the scrollable (zoomed) width can exceed this
 CANVAS_HEIGHT = 160
 PLAYHEAD_POLL_MS = 50
+ZOOM_FACTOR = 1.5
+MAX_ZOOM = 50.0
 
 
 class ChopTab(ttk.Frame):
@@ -25,13 +27,18 @@ class ChopTab(ttk.Frame):
         self.sample_path = tk.StringVar()
         self.force_mono = tk.BooleanVar(value=False)
         self.play_mode = tk.StringVar(value="one_shot")
+        self.output_routing = tk.StringVar(value="stereo")
+        self.source_bpm = tk.StringVar(value="")
+        self.target_bpm = tk.StringVar(value="")
         self.program_name = tk.StringVar(value="CHOP")
         self.output_dir = tk.StringVar(value=str(DEFAULT_OUTPUT_DIR))
         self.chop_count_text = tk.StringVar(value="0 chops")
         self.status_text = tk.StringVar(value="Drop in an acapella, click the waveform to add chop points.")
 
-        self.audio_data = None  # formatted via audio.format_for_mpc once loaded
-        self.markers = []  # sorted list of fractions (0..1)
+        self._base_audio = None  # formatted via audio.format_for_mpc, before any time-stretch
+        self.audio_data = None  # _base_audio, optionally time-stretched -- what gets chopped/played
+        self.markers = []  # sorted list of fractions (0..1), valid across any length change
+        self.zoom_level = 1.0  # 1.0 = whole file fits in CANVAS_WIDTH
         self.player = Player()
 
         self._auto_name_dirty = False
@@ -56,7 +63,7 @@ class ChopTab(ttk.Frame):
             self.drop_zone.drop_target_register(DND_FILES)
             self.drop_zone.dnd_bind("<<Drop>>", self._on_drop)
         row += 1
-        ttk.Label(frame, textvariable=self.sample_path, foreground="#006600").grid(
+        ttk.Label(frame, textvariable=self.sample_path).grid(
             row=row, column=0, columnspan=2, sticky="w")
         row += 1
 
@@ -72,13 +79,46 @@ class ChopTab(ttk.Frame):
         self.canvas.bind("<Button-1>", self._on_canvas_click)
         row += 1
 
+        self.h_scroll = ttk.Scrollbar(frame, orient="horizontal", command=self.canvas.xview)
+        self.canvas.config(xscrollcommand=self.h_scroll.set)
+        self.h_scroll.grid(row=row, column=0, columnspan=2, sticky="ew")
+        row += 1
+
         controls_frame = ttk.Frame(frame)
         controls_frame.grid(row=row, column=0, columnspan=2, sticky="w", pady=(4, 0))
         ttk.Button(controls_frame, text="Play", command=self._on_play).pack(side="left")
         ttk.Button(controls_frame, text="Stop", command=self._on_stop).pack(side="left", padx=(6, 0))
         ttk.Button(controls_frame, text="Clear Markers", command=self._on_clear_markers).pack(
             side="left", padx=(6, 0))
+        ttk.Button(controls_frame, text="Zoom In", command=self._on_zoom_in).pack(side="left", padx=(16, 0))
+        ttk.Button(controls_frame, text="Zoom Out", command=self._on_zoom_out).pack(side="left", padx=(6, 0))
+        ttk.Button(controls_frame, text="Reset Zoom", command=self._on_zoom_reset).pack(
+            side="left", padx=(6, 0))
         ttk.Label(controls_frame, textvariable=self.chop_count_text).pack(side="left", padx=(16, 0))
+        row += 1
+
+        ttk.Separator(frame).grid(row=row, column=0, columnspan=2, sticky="ew", pady=8)
+        row += 1
+
+        ttk.Label(frame, text="Time-stretch to BPM", font=("", 11, "bold")).grid(
+            row=row, column=0, columnspan=2, sticky="w")
+        row += 1
+        bpm_frame = ttk.Frame(frame)
+        bpm_frame.grid(row=row, column=0, columnspan=2, sticky="w")
+        ttk.Label(bpm_frame, text="Source BPM:").pack(side="left")
+        ttk.Entry(bpm_frame, textvariable=self.source_bpm, width=6).pack(side="left", padx=(4, 4))
+        self.detect_bpm_button = ttk.Button(bpm_frame, text="Detect", command=self._on_detect_bpm)
+        self.detect_bpm_button.pack(side="left", padx=(0, 10))
+        ttk.Label(bpm_frame, text="Target BPM:").pack(side="left")
+        ttk.Entry(bpm_frame, textvariable=self.target_bpm, width=6).pack(side="left", padx=(4, 10))
+        self.stretch_button = ttk.Button(bpm_frame, text="Apply Stretch", command=self._on_apply_stretch)
+        self.stretch_button.pack(side="left")
+        row += 1
+        ttk.Label(frame, text="(pitch-preserving; leave both blank for no stretch. Detect is a rough "
+                               "estimate -- a cappellas with no steady pulse can easily fool it, "
+                               "including by exactly half/double -- always check it.)",
+                  wraplength=CANVAS_WIDTH).grid(
+            row=row, column=0, columnspan=2, sticky="w")
         row += 1
 
         ttk.Separator(frame).grid(row=row, column=0, columnspan=2, sticky="ew", pady=8)
@@ -96,6 +136,9 @@ class ChopTab(ttk.Frame):
                          value="one_shot").pack(side="left", padx=(8, 0))
         ttk.Radiobutton(play_mode_frame, text="Note On", variable=self.play_mode,
                          value="note_on").pack(side="left", padx=(8, 0))
+        row += 1
+
+        build_output_picker(frame, self.output_routing).grid(row=row, column=0, columnspan=2, sticky="w")
         row += 1
 
         ttk.Separator(frame).grid(row=row, column=0, columnspan=2, sticky="ew", pady=8)
@@ -149,17 +192,22 @@ class ChopTab(ttk.Frame):
 
     def _load_audio(self, path):
         try:
-            self.audio_data, _sr = audio.format_for_mpc(path, force_mono=self.force_mono.get())
+            self._base_audio, _sr = audio.format_for_mpc(path, force_mono=self.force_mono.get())
         except Exception as exc:
             messagebox.showerror("Couldn't load sample", str(exc))
+            self._base_audio = None
             self.audio_data = None
+            self._redraw()
+            self._update_chop_count()
             return
-        self._redraw()
-        self._update_chop_count()
+        self._recompute_audio_data()
 
     def _on_new_sample(self, path):
         self.sample_path.set(path)
         self.markers = []
+        self.zoom_level = 1.0
+        self.source_bpm.set("")
+        self.target_bpm.set("")
         self._auto_name_dirty = False
         self._update_program_name()
         self._load_audio(path)
@@ -193,13 +241,103 @@ class ChopTab(ttk.Frame):
             else:
                 subprocess.run(["xdg-open", str(target)])
 
-    # -- Waveform / markers -----------------------------------------------
+    # -- BPM time-stretch ---------------------------------------------------
+
+    def _parse_bpm_factor(self):
+        """
+        Returns (factor, error_message). factor is None (no error) if either
+        field is blank -- that means "no stretch", not a mistake.
+        """
+        source_text = self.source_bpm.get().strip()
+        target_text = self.target_bpm.get().strip()
+        if not source_text and not target_text:
+            return None, None
+        try:
+            source = float(source_text)
+            target = float(target_text)
+            if source <= 0 or target <= 0:
+                raise ValueError
+        except ValueError:
+            return None, "Enter positive numbers for both BPM fields (or leave both blank)."
+        return audio.bpm_stretch_factor(source, target), None
+
+    def _on_apply_stretch(self):
+        if self._base_audio is None:
+            messagebox.showwarning("No sample", "Drag in or browse to an acapella first.")
+            return
+        _factor, error = self._parse_bpm_factor()
+        if error:
+            messagebox.showerror("Bad BPM", error)
+            return
+        self._recompute_audio_data()
+
+    def _on_detect_bpm(self):
+        if self._base_audio is None:
+            messagebox.showwarning("No sample", "Drag in or browse to an acapella first.")
+            return
+        self.detect_bpm_button.config(state="disabled")
+        self.status_text.set("Detecting BPM…")
+        base_audio = self._base_audio
+        thread = threading.Thread(target=self._run_detect_bpm, args=(base_audio,), daemon=True)
+        thread.start()
+
+    def _run_detect_bpm(self, base_audio):
+        bpm = audio.detect_bpm(base_audio)
+        self.after(0, lambda: self._on_detect_bpm_done(bpm))
+
+    def _on_detect_bpm_done(self, bpm):
+        self.detect_bpm_button.config(state="normal")
+        if bpm is None:
+            self.status_text.set("Couldn't detect a BPM for this sample — try entering it manually.")
+            return
+        self.source_bpm.set(f"{bpm:.1f}")
+        self.status_text.set(f"Detected ~{bpm:.1f} BPM — a rough estimate, double-check it.")
+
+    def _recompute_audio_data(self):
+        """
+        Rebuilds self.audio_data from self._base_audio, applying the current
+        BPM fields if both are set and valid. Used after loading a sample,
+        toggling mono, and clicking Apply Stretch, so all three stay in sync
+        with whatever stretch is currently configured.
+        """
+        factor, error = self._parse_bpm_factor()
+        if error or factor is None:
+            self.audio_data = self._base_audio
+            self._redraw()
+            self._update_chop_count()
+            if not error:
+                self.status_text.set("Ready.")
+            return
+
+        self.stretch_button.config(state="disabled")
+        self.status_text.set("Stretching… (this can take a few seconds for longer files)")
+        base_audio = self._base_audio
+        thread = threading.Thread(target=self._run_stretch, args=(base_audio, factor), daemon=True)
+        thread.start()
+
+    def _run_stretch(self, base_audio, factor):
+        stretched = audio.time_stretch(base_audio, factor)
+        self.after(0, lambda: self._on_stretch_done(stretched))
+
+    def _on_stretch_done(self, stretched):
+        self.audio_data = stretched
+        self._redraw()
+        self._update_chop_count()
+        self.stretch_button.config(state="normal")
+        self.status_text.set("Stretch applied.")
+
+    # -- Waveform / markers / zoom -----------------------------------------
+
+    def _total_width(self):
+        return max(CANVAS_WIDTH, int(CANVAS_WIDTH * self.zoom_level))
 
     def _redraw(self):
         self.canvas.delete("all")
+        total_width = self._total_width()
+        self.canvas.config(scrollregion=(0, 0, total_width, CANVAS_HEIGHT))
         if self.audio_data is not None:
-            waveform.draw_waveform(self.canvas, self.audio_data, CANVAS_WIDTH, CANVAS_HEIGHT)
-        waveform.draw_markers(self.canvas, self.markers, CANVAS_WIDTH, CANVAS_HEIGHT)
+            waveform.draw_waveform(self.canvas, self.audio_data, total_width, CANVAS_HEIGHT)
+        waveform.draw_markers(self.canvas, self.markers, total_width, CANVAS_HEIGHT)
 
     def _update_chop_count(self):
         if self.audio_data is None:
@@ -212,8 +350,10 @@ class ChopTab(ttk.Frame):
     def _on_canvas_click(self, event):
         if self.audio_data is None:
             return
-        fraction = max(0.0, min(1.0, event.x / CANVAS_WIDTH))
-        self.markers = waveform.toggle_marker(self.markers, fraction, CANVAS_WIDTH)
+        total_width = self._total_width()
+        logical_x = self.canvas.canvasx(event.x)
+        fraction = max(0.0, min(1.0, logical_x / total_width))
+        self.markers = waveform.toggle_marker(self.markers, fraction, total_width)
         self._redraw()
         self._update_chop_count()
 
@@ -221,6 +361,28 @@ class ChopTab(ttk.Frame):
         self.markers = []
         self._redraw()
         self._update_chop_count()
+
+    def _set_zoom(self, new_zoom):
+        new_zoom = max(1.0, min(MAX_ZOOM, new_zoom))
+        if new_zoom == self.zoom_level:
+            return
+        old_total = self._total_width()
+        center_frac = (self.canvas.canvasx(0) + CANVAS_WIDTH / 2) / old_total
+        self.zoom_level = new_zoom
+        self._redraw()
+        new_total = self._total_width()
+        new_left_frac = max(0.0, min(1.0, center_frac - (CANVAS_WIDTH / 2) / new_total))
+        self.canvas.xview_moveto(new_left_frac)
+
+    def _on_zoom_in(self):
+        self._set_zoom(self.zoom_level * ZOOM_FACTOR)
+
+    def _on_zoom_out(self):
+        self._set_zoom(self.zoom_level / ZOOM_FACTOR)
+
+    def _on_zoom_reset(self):
+        self._set_zoom(1.0)
+        self.canvas.xview_moveto(0.0)
 
     # -- Playback ---------------------------------------------------------
 
@@ -239,7 +401,7 @@ class ChopTab(ttk.Frame):
             self.canvas.delete("playhead")
             return
         fraction = self.player.elapsed_seconds() / self.player.duration_seconds()
-        waveform.draw_playhead(self.canvas, fraction, CANVAS_WIDTH, CANVAS_HEIGHT)
+        waveform.draw_playhead(self.canvas, fraction, self._total_width(), CANVAS_HEIGHT)
         self.after(PLAYHEAD_POLL_MS, self._poll_playhead)
 
     # -- Build --------------------------------------------------------------
@@ -253,6 +415,7 @@ class ChopTab(ttk.Frame):
         output_dir = Path(self.output_dir.get().strip()) / program_name
         play_mode = (build.PLAY_MODE_ONE_SHOT if self.play_mode.get() == "one_shot"
                      else build.PLAY_MODE_NOTE_ON)
+        output = OUTPUT_VALUE_BY_KEY[self.output_routing.get()]
         audio_data = self.audio_data
         markers = list(self.markers)
         sample_name = self._sample_tag() or "CHOP"
@@ -264,18 +427,18 @@ class ChopTab(ttk.Frame):
 
         thread = threading.Thread(
             target=self._run_build,
-            args=(audio_data, markers, output_dir, program_name, play_mode, sample_name),
+            args=(audio_data, markers, output_dir, program_name, play_mode, sample_name, output),
             daemon=True,
         )
         thread.start()
 
-    def _run_build(self, audio_data, markers, output_dir, program_name, play_mode, sample_name):
+    def _run_build(self, audio_data, markers, output_dir, program_name, play_mode, sample_name, output):
         def progress(done, total):
             self.after(0, lambda: self.progress.config(value=100 * done / total))
 
         try:
             pgm_path, dropped = build.build_chop_program(
-                audio_data, markers, output_dir, program_name, progress, play_mode, sample_name)
+                audio_data, markers, output_dir, program_name, progress, play_mode, sample_name, output)
         except Exception as exc:
             self.after(0, lambda: self._on_build_error(exc))
             return
