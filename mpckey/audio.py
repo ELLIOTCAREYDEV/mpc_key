@@ -108,33 +108,55 @@ def write_wav(path, data, sample_rate=MPC_SAMPLE_RATE):
 
 
 def detect_bpm(data, sample_rate=MPC_SAMPLE_RATE, bpm_range=(60.0, 200.0),
-                frame_ms=25.0, hop_ms=10.0):
+                frame_ms=25.0, hop_ms=10.0, preemphasis=0.97):
     """
-    Rough tempo estimate via short-time energy novelty + autocorrelation:
-    split the signal into overlapping frames, track frame-to-frame energy
-    increases (onsets tend to be energy jumps), then autocorrelate that
-    novelty curve to find its strongest periodicity within `bpm_range`.
+    Rough tempo estimate via onset novelty + harmonic-aware autocorrelation.
 
-    This is a best-effort estimate, not a proper beat tracker -- it works
-    reasonably well on anything with a clear rhythmic pulse, but a cappellas
-    (no drums, no steady pulse) can easily fool it, including by a factor of
-    2 (tapping every other beat). Always meant to be a starting point the
-    user can correct, never trusted blindly.
+    Tuned for vocal content specifically, which lacks drums' sharp, strongly
+    periodic transients:
+    - A pre-emphasis filter boosts higher frequencies first, where
+      consonants/breath/sibilance show up more clearly than in the raw
+      waveform -- sustained vowel energy otherwise dominates and smooths
+      over exactly the onsets we want to track.
+    - Novelty is computed on log-compressed frame energy rather than raw
+      energy, so quieter syllable onsets contribute comparably to louder
+      ones instead of being drowned out.
+    - After finding the strongest peak, it keeps halving the lag (doubling
+      the candidate BPM) as long as that faster candidate's own score stays
+      comparably strong. True periodicity at a fast rate always also shows
+      up at its slower integer multiples, but not necessarily the other way
+      around, so when both look strong the faster one is the more likely
+      fundamental -- the single biggest source of error on content without
+      drums' sharp, strongly periodic onsets, which otherwise tends to
+      settle on exactly half the true tempo.
+
+    Still a best-effort estimate, not a proper beat tracker -- always meant
+    to be a starting point the user can correct, never trusted blindly.
     """
     mono = data if data.ndim == 1 else data.mean(axis=1)
+    if len(mono) < 2:
+        return None
+
+    preemphasized = np.empty_like(mono)
+    preemphasized[0] = mono[0]
+    preemphasized[1:] = mono[1:] - preemphasis * mono[:-1]
+
     frame_size = max(1, int(frame_ms / 1000 * sample_rate))
     hop = max(1, int(hop_ms / 1000 * sample_rate))
 
-    n_frames = 1 + max(0, (len(mono) - frame_size) // hop)
+    n_frames = 1 + max(0, (len(preemphasized) - frame_size) // hop)
     if n_frames < 2:
         return None
 
     starts = np.arange(n_frames) * hop
-    frames = np.lib.stride_tricks.sliding_window_view(mono, frame_size)[starts]
-    energy = np.sum(frames ** 2, axis=1)
+    frames = np.lib.stride_tricks.sliding_window_view(preemphasized, frame_size)[starts]
+    rms = np.sqrt(np.mean(frames ** 2, axis=1))
+    log_energy = np.log1p(rms * 50.0)
 
-    novelty = np.diff(energy)
+    novelty = np.diff(log_energy)
     novelty = np.maximum(novelty, 0.0)
+    if len(novelty) >= 3:
+        novelty = np.convolve(novelty, [0.25, 0.5, 0.25], mode="same")
     novelty = novelty - novelty.mean()
 
     frame_rate = sample_rate / hop
@@ -146,12 +168,32 @@ def detect_bpm(data, sample_rate=MPC_SAMPLE_RATE, bpm_range=(60.0, 200.0),
 
     autocorr = np.correlate(novelty, novelty, mode="full")
     autocorr = autocorr[len(autocorr) // 2:]
+    autocorr = np.maximum(autocorr, 0.0)
 
-    search = autocorr[min_lag:max_lag + 1]
-    if len(search) == 0 or not np.any(search > 0):
+    def score_at(lag):
+        if 0 <= lag < len(autocorr):
+            return autocorr[lag]
+        return 0.0
+
+    lags = np.arange(min_lag, max_lag + 1)
+    scores = autocorr[min_lag:max_lag + 1].astype(float)
+    if not np.any(scores > 0):
         return None
 
-    best_lag = min_lag + int(np.argmax(search))
+    best_lag = lags[int(np.argmax(scores))]
+    best_score = scores.max()
+
+    octave_bias = 0.6  # how strong a faster candidate's own score must be,
+                        # relative to the best one, to be preferred over it
+    candidate = best_lag
+    while candidate // 2 >= min_lag:
+        half = candidate // 2
+        if score_at(half) >= octave_bias * best_score:
+            candidate = half
+        else:
+            break
+    best_lag = candidate
+
     return 60.0 * frame_rate / best_lag
 
 

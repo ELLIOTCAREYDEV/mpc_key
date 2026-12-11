@@ -83,10 +83,15 @@ a few seconds on longer files since it runs a real analysis/resynthesis
 pass rather than a simple resample.
 
 **Detect** next to Source BPM fills it in automatically from the loaded
-acapella (an energy-novelty + autocorrelation estimate, not a proper beat
-tracker). It's only a starting point — a cappellas have no drums or steady
-pulse to lock onto, so it can be wrong, including by exactly half or double
-the real tempo. Always sanity-check the number before stretching.
+acapella — an onset-novelty + autocorrelation estimate (not a proper beat
+tracker), tuned for vocals specifically: it pre-emphasizes higher
+frequencies to catch consonant/breath onsets that sustained vowels would
+otherwise drown out, and biases toward a faster tempo when the evidence
+supports it, to avoid the classic "exactly half-speed" mistake plain
+autocorrelation tends to make on anything without a drum track's sharp,
+regular transients. Still just a starting point, not a guarantee — a
+cappellas have no steady pulse to lock onto, so always sanity-check the
+number before stretching.
 
 ## Notes
 
