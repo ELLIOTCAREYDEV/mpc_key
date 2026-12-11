@@ -18,6 +18,20 @@ python3 main.py
 `tkinterdnd2` enables drag-and-drop onto the drop zone; if it's not
 installed the app still works fully via the "click to browse" fallback.
 
+## Running tests
+
+```
+pip install -r requirements-test.txt
+pytest
+```
+
+Covers the pure-logic modules (`pgm`, `theory`, `waveform`, `audio`,
+`build`) — the `.PGM` binary layout, music theory, chop-boundary math,
+time-stretch/BPM detection, and the end-to-end build functions. The GUI
+tabs themselves aren't covered (low value relative to the effort of driving
+real widgets in a test). Runs automatically in CI on every push and PR —
+see `.github/workflows/tests.yml`.
+
 ## Packaging as a standalone app
 
 ```
@@ -28,8 +42,8 @@ open "dist/MPC1000 Key Mapper.app"
 Builds a double-clickable `.app` via PyInstaller, with a custom icon
 (`packaging/AppIcon.icns` — regenerate it with `python3 scripts/generate_icon.py`
 after `pip install pillow`, if the design ever changes). GitHub Actions runs the
-same script on every push and attaches the built `.app` (zipped) as a
-downloadable artifact on the workflow run — see
+same script whenever a merge lands on `main` and attaches the built `.app`
+(zipped) as a downloadable artifact on the workflow run — see
 `.github/workflows/build-macos-app.yml`.
 
 The app is unsigned, so on first launch macOS Gatekeeper will block a plain

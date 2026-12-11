@@ -1,0 +1,61 @@
+import pytest
+
+from mpckey import theory
+
+
+def test_note_name_to_pc_and_flats():
+    assert theory.note_name_to_pc("C") == 0
+    assert theory.note_name_to_pc("C#") == 1
+    assert theory.note_name_to_pc("Db") == 1
+
+
+def test_midi_name_round_trip():
+    assert theory.midi_to_name(60) == "C3"
+    assert theory.name_to_midi("C3") == 60
+    assert theory.midi_to_name(61) == "C#3"
+    assert theory.name_to_midi("C#3") == 61
+
+
+def test_nearest_root_midi_exact_match():
+    assert theory.nearest_root_midi(0, around_midi=60) == 60  # C at midi 60 exactly
+
+
+def test_scale_window_returns_64_in_range_notes():
+    notes = theory.scale_window(0, "major", 60, count=64)
+    assert len(notes) == 64
+    major_pcs = {0, 2, 4, 5, 7, 9, 11}
+    assert all(n % 12 in major_pcs for n in notes)
+    assert notes == sorted(notes)
+
+
+def test_chord_notes_builds_root_third_fifth_octave():
+    root, third, fifth, octave = theory.chord_notes(60, 0, "major", 0)
+    assert root == 60
+    assert octave == root + 12
+    assert third - root == 4  # major third
+    assert fifth - root == 7  # perfect fifth
+
+
+# Hand-verified against the interval math for each of the 7 church modes
+# (see theory._triad_quality_and_numeral); major/minor also match the
+# hand-authored tables these replaced.
+EXPECTED_CHORD_LABELS = {
+    "major":      ["I_maj", "ii_min", "iii_min", "IV_maj", "V_maj", "vi_min", "vii_dim"],
+    "dorian":     ["i_min", "ii_min", "III_maj", "IV_maj", "v_min", "vi_dim", "VII_maj"],
+    "phrygian":   ["i_min", "II_maj", "III_maj", "iv_min", "v_dim", "VI_maj", "vii_min"],
+    "lydian":     ["I_maj", "II_maj", "iii_min", "iv_dim", "V_maj", "vi_min", "vii_min"],
+    "mixolydian": ["I_maj", "ii_min", "iii_dim", "IV_maj", "v_min", "vi_min", "VII_maj"],
+    "minor":      ["i_min", "ii_dim", "III_maj", "iv_min", "v_min", "VI_maj", "VII_maj"],
+    "locrian":    ["i_dim", "II_maj", "iii_min", "iv_min", "V_maj", "VI_maj", "vii_min"],
+}
+
+
+@pytest.mark.parametrize("mode", list(EXPECTED_CHORD_LABELS))
+def test_chord_label_sequence_per_mode(mode):
+    labels = [theory.chord_label(mode, degree) for degree in range(7)]
+    assert labels == EXPECTED_CHORD_LABELS[mode]
+
+
+def test_chord_label_octave_bonus_pad():
+    # Row-of-8 mode's 8th pad is the root chord one octave up (degree 7).
+    assert theory.chord_label("major", 7) == "I_8ve_maj"
