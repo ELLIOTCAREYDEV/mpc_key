@@ -18,6 +18,20 @@ python3 main.py
 `tkinterdnd2` enables drag-and-drop onto the drop zone; if it's not
 installed the app still works fully via the "click to browse" fallback.
 
+## Running tests
+
+```
+pip install -r requirements-test.txt
+pytest
+```
+
+Covers the pure-logic modules (`pgm`, `theory`, `waveform`, `audio`,
+`build`) — the `.PGM` binary layout, music theory, chop-boundary math,
+time-stretch/BPM detection, and the end-to-end build functions. The GUI
+tabs themselves aren't covered (low value relative to the effort of driving
+real widgets in a test). Runs automatically in CI on every push and PR —
+see `.github/workflows/tests.yml`.
+
 ## Packaging as a standalone app
 
 ```
