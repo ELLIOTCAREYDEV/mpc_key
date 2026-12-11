@@ -28,8 +28,8 @@ open "dist/MPC1000 Key Mapper.app"
 Builds a double-clickable `.app` via PyInstaller, with a custom icon
 (`packaging/AppIcon.icns` — regenerate it with `python3 scripts/generate_icon.py`
 after `pip install pillow`, if the design ever changes). GitHub Actions runs the
-same script on every push and attaches the built `.app` (zipped) as a
-downloadable artifact on the workflow run — see
+same script whenever a merge lands on `main` and attaches the built `.app`
+(zipped) as a downloadable artifact on the workflow run — see
 `.github/workflows/build-macos-app.yml`.
 
 The app is unsigned, so on first launch macOS Gatekeeper will block a plain
