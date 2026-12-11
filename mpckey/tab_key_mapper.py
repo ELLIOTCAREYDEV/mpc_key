@@ -60,6 +60,10 @@ class KeyMapperTab(ttk.Frame):
         super().__init__(parent)
 
         self.sample_path = tk.StringVar()
+        self.bank_sample_paths = [tk.StringVar(value="") for _ in range(4)]
+        self.bank_sample_display = [tk.StringVar(value="(none)") for _ in range(4)]
+        self.pad_notes = {}  # pad_idx (0-63) -> midi_note, only for assigned pads
+        self.pad_buttons = {}  # pad_idx -> its ttk.Button, for updating displayed text
         self.key_root = tk.StringVar(value="C")
         self.key_mode = tk.StringVar(value="major")
         self.export_mode = tk.StringVar(value="scale")
@@ -118,14 +122,20 @@ class KeyMapperTab(ttk.Frame):
                          variable=self.export_mode, value="chord8",
                          command=self._on_key_changed).grid(row=row, column=0, columnspan=2, sticky="w")
         row += 1
+        ttk.Radiobutton(frame, text="Custom — different sample per bank, pick notes per pad",
+                         variable=self.export_mode, value="custom",
+                         command=self._on_key_changed).grid(row=row, column=0, columnspan=2, sticky="w")
+        row += 1
 
         ttk.Separator(frame).grid(row=row, column=0, columnspan=2, sticky="ew", pady=8)
         row += 1
 
-        ttk.Label(frame, text="Sample's root note", font=("", 11, "bold")).grid(row=row, column=0, sticky="w")
-        row += 1
-        root_frame = ttk.Frame(frame)
-        root_frame.grid(row=row, column=0, columnspan=2, sticky="w")
+        self.root_note_section = ttk.Frame(frame)
+        self.root_note_section.grid(row=row, column=0, columnspan=2, sticky="w")
+        ttk.Label(self.root_note_section, text="Sample's root note", font=("", 11, "bold")).pack(
+            anchor="w")
+        root_frame = ttk.Frame(self.root_note_section)
+        root_frame.pack(anchor="w")
         ttk.Checkbutton(root_frame, text="Auto (matches the key, near middle C)",
                          variable=self.auto_root, command=self._toggle_manual_root).pack(side="left")
         self.manual_root_entry = ttk.Entry(root_frame, textvariable=self.manual_root_note, width=6,
@@ -153,18 +163,25 @@ class KeyMapperTab(ttk.Frame):
         ttk.Separator(frame).grid(row=row, column=0, columnspan=2, sticky="ew", pady=8)
         row += 1
 
-        ttk.Label(frame, text="Sample", font=("", 11, "bold")).grid(row=row, column=0, sticky="w")
-        row += 1
-        self.drop_zone = tk.Label(frame, text="Drag an audio file here, or click to browse",
+        self.single_sample_section = ttk.Frame(frame)
+        self.single_sample_section.grid(row=row, column=0, columnspan=2, sticky="ew")
+        self.single_sample_section.columnconfigure(0, weight=1)
+        ttk.Label(self.single_sample_section, text="Sample", font=("", 11, "bold")).grid(
+            row=0, column=0, columnspan=2, sticky="w")
+        self.drop_zone = tk.Label(self.single_sample_section,
+                                   text="Drag an audio file here, or click to browse",
                                    relief="groove", width=50, height=3, bg="#f0f0f0", fg="#444")
-        self.drop_zone.grid(row=row, column=0, columnspan=2, sticky="ew")
+        self.drop_zone.grid(row=1, column=0, columnspan=2, sticky="ew")
         self.drop_zone.bind("<Button-1>", lambda e: self._browse_sample())
         if HAVE_DND:
             self.drop_zone.drop_target_register(DND_FILES)
             self.drop_zone.dnd_bind("<<Drop>>", self._on_drop)
-        row += 1
-        ttk.Label(frame, textvariable=self.sample_path).grid(
-            row=row, column=0, columnspan=2, sticky="w")
+        ttk.Label(self.single_sample_section, textvariable=self.sample_path).grid(
+            row=2, column=0, columnspan=2, sticky="w")
+
+        self.custom_section = ttk.Frame(frame)
+        self.custom_section.grid(row=row, column=0, columnspan=2, sticky="ew")
+        self._build_custom_section(self.custom_section)
         row += 1
 
         ttk.Separator(frame).grid(row=row, column=0, columnspan=2, sticky="ew", pady=8)
@@ -205,6 +222,45 @@ class KeyMapperTab(ttk.Frame):
 
         self._on_key_changed()
 
+    def _build_custom_section(self, parent):
+        for col in range(4):
+            parent.columnconfigure(col, weight=1)
+        for bank_idx in range(4):
+            bank_frame = ttk.Frame(parent)
+            bank_frame.grid(row=0, column=bank_idx, padx=4, sticky="n")
+
+            ttk.Label(bank_frame, text=f"Bank {chr(65 + bank_idx)}", font=("", 10, "bold")).pack()
+            drop = tk.Label(bank_frame, text="Drop sample\nor click", relief="groove", width=14,
+                             height=2, bg="#f0f0f0", fg="#444")
+            drop.pack(pady=(2, 2))
+            drop.bind("<Button-1>", lambda e, b=bank_idx: self._browse_bank_sample(b))
+            if HAVE_DND:
+                drop.drop_target_register(DND_FILES)
+                drop.dnd_bind("<<Drop>>", lambda e, b=bank_idx: self._on_bank_drop(b, e))
+            ttk.Label(bank_frame, textvariable=self.bank_sample_display[bank_idx],
+                      wraplength=100, font=("", 7)).pack()
+
+            grid_frame = ttk.Frame(bank_frame)
+            grid_frame.pack(pady=(4, 0))
+            for r in range(4):
+                for c in range(4):
+                    pad_idx = bank_idx * 16 + r * 4 + c
+                    btn = ttk.Button(grid_frame, text="–", width=5,
+                                      command=lambda p=pad_idx: self._open_note_picker(p))
+                    btn.grid(row=r, column=c, padx=1, pady=1)
+                    self.pad_buttons[pad_idx] = btn
+
+    def _update_mode_visibility(self):
+        is_custom = self.export_mode.get() == "custom"
+        if is_custom:
+            self.single_sample_section.grid_remove()
+            self.root_note_section.grid_remove()
+            self.custom_section.grid()
+        else:
+            self.custom_section.grid_remove()
+            self.single_sample_section.grid()
+            self.root_note_section.grid()
+
     # -- Event handlers --------------------------------------------------
 
     def _toggle_manual_root(self):
@@ -215,11 +271,16 @@ class KeyMapperTab(ttk.Frame):
         self._on_key_changed()
 
     def _sample_tag(self, max_len=8):
-        stem = Path(self.sample_path.get()).stem if self.sample_path.get() else ""
+        if self.export_mode.get() == "custom":
+            path = next((p.get() for p in self.bank_sample_paths if p.get()), "")
+        else:
+            path = self.sample_path.get()
+        stem = Path(path).stem if path else ""
         cleaned = "".join(c for c in stem.upper() if c.isalnum())
         return cleaned[:max_len]
 
     def _on_key_changed(self, *_args):
+        self._update_mode_visibility()
         if self._auto_name_dirty:
             return
         sample_tag = self._sample_tag()
@@ -228,7 +289,7 @@ class KeyMapperTab(ttk.Frame):
         # Condensed to fit the MPC1000's own short on-screen name display,
         # e.g. "RHODESS_FSMI_C8" rather than something that only shows its
         # tail ("...CH4") once the hardware truncates a longer name.
-        export_tag = {"scale": "SC", "chord4": "C4", "chord8": "C8"}[self.export_mode.get()]
+        export_tag = {"scale": "SC", "chord4": "C4", "chord8": "C8", "custom": "CU"}[self.export_mode.get()]
         prefix = f"{sample_tag}_" if sample_tag else ""
         self.program_name.set(f"{prefix}{key_tag}{mode_tag}_{export_tag}")
 
@@ -251,6 +312,68 @@ class KeyMapperTab(ttk.Frame):
         if path:
             self._on_new_sample(path)
 
+    def _set_bank_sample(self, bank_idx, path):
+        self.bank_sample_paths[bank_idx].set(path)
+        self.bank_sample_display[bank_idx].set(Path(path).name)
+        self._auto_name_dirty = False
+        self._on_key_changed()
+
+    def _on_bank_drop(self, bank_idx, event):
+        path = event.data.strip("{}")
+        self._set_bank_sample(bank_idx, path)
+
+    def _browse_bank_sample(self, bank_idx):
+        path = filedialog.askopenfilename(
+            title=f"Choose a sample for Bank {chr(65 + bank_idx)}",
+            filetypes=[("Audio files", "*.wav *.aif *.aiff *.flac"), ("All files", "*.*")],
+        )
+        if path:
+            self._set_bank_sample(bank_idx, path)
+
+    def _open_note_picker(self, pad_idx):
+        bank_idx = pad_idx // 16
+        if not self.bank_sample_paths[bank_idx].get():
+            messagebox.showinfo("No sample for this bank",
+                                 f"Drop a sample into Bank {chr(65 + bank_idx)} first.")
+            return
+
+        root_pc = theory.note_name_to_pc(self.key_root.get())
+        mode = self.key_mode.get()
+        ref_midi = theory.nearest_root_midi(root_pc)
+        notes = theory.scale_window(root_pc, mode, ref_midi, count=pgm.PAD_COUNT)
+        note_names = [theory.midi_to_name(n) for n in notes]
+
+        popup = tk.Toplevel(self)
+        popup.title(f"Pad {pad_idx % 16 + 1} note")
+        popup.transient(self.winfo_toplevel())
+        ttk.Label(popup, text=f"Note for Bank {chr(65 + bank_idx)} pad {pad_idx % 16 + 1}:").pack(
+            padx=10, pady=(10, 4))
+
+        current = self.pad_notes.get(pad_idx)
+        current_name = theory.midi_to_name(current) if current is not None else note_names[len(note_names) // 2]
+        selected = tk.StringVar(value=current_name)
+        ttk.Combobox(popup, textvariable=selected, values=note_names, state="readonly", width=10).pack(
+            padx=10, pady=4)
+
+        btn_frame = ttk.Frame(popup)
+        btn_frame.pack(pady=(4, 10))
+
+        def assign():
+            name = selected.get()
+            midi = notes[note_names.index(name)]
+            self.pad_notes[pad_idx] = midi
+            self.pad_buttons[pad_idx].config(text=name)
+            popup.destroy()
+
+        def clear():
+            self.pad_notes.pop(pad_idx, None)
+            self.pad_buttons[pad_idx].config(text="–")
+            popup.destroy()
+
+        ttk.Button(btn_frame, text="Assign", command=assign).pack(side="left", padx=4)
+        ttk.Button(btn_frame, text="Clear", command=clear).pack(side="left", padx=4)
+        ttk.Button(btn_frame, text="Cancel", command=popup.destroy).pack(side="left", padx=4)
+
     def _browse_output(self):
         path = filedialog.askdirectory(title="Choose output folder")
         if path:
@@ -270,6 +393,10 @@ class KeyMapperTab(ttk.Frame):
         return theory.name_to_midi(self.manual_root_note.get().strip())
 
     def _on_build(self):
+        if self.export_mode.get() == "custom":
+            self._on_build_custom()
+            return
+
         sample = self.sample_path.get().strip()
         if not sample:
             messagebox.showwarning("No sample", "Drag in or browse to a sample first.")
@@ -322,6 +449,60 @@ class KeyMapperTab(ttk.Frame):
                 pgm_path = build.build_chord_program(
                     sample, root_pc, mode, row_size, output_dir, program_name, sample_root_midi,
                     progress, force_mono, play_mode, output)
+        except Exception as exc:
+            self.after(0, lambda: self._on_build_error(exc))
+            return
+
+        self.after(0, lambda: self._on_build_done(pgm_path))
+
+    def _on_build_custom(self):
+        bank_paths = [p.get().strip() or None for p in self.bank_sample_paths]
+        if not any(bank_paths):
+            messagebox.showwarning("No samples", "Drop a sample into at least one bank first.")
+            return
+        if not self.pad_notes:
+            messagebox.showwarning("No pads assigned", "Click at least one pad to assign it a note first.")
+            return
+
+        unresolvable = [p for p in self.pad_notes if bank_paths[p // 16] is None]
+        if unresolvable:
+            proceed = messagebox.askyesno(
+                "Some pads have no sample",
+                f"{len(unresolvable)} assigned pad(s) are in a bank with no sample dropped in, "
+                "and will be skipped. Continue anyway?")
+            if not proceed:
+                return
+
+        program_name = self.program_name.get().strip() or "MPC_PROGRAM"
+        output_dir = Path(self.output_dir.get().strip()) / program_name
+        root_pc = theory.note_name_to_pc(self.key_root.get())
+        force_mono = self.force_mono.get()
+        play_mode = (build.PLAY_MODE_ONE_SHOT if self.play_mode.get() == "one_shot"
+                     else build.PLAY_MODE_NOTE_ON)
+        output = OUTPUT_VALUE_BY_KEY[self.output_routing.get()]
+        pad_notes = dict(self.pad_notes)
+
+        self.build_button.config(state="disabled")
+        self.open_folder_button.config(state="disabled")
+        self.progress.config(value=0)
+        self.status_text.set("Building…")
+
+        thread = threading.Thread(
+            target=self._run_build_custom,
+            args=(bank_paths, pad_notes, root_pc, output_dir, program_name, force_mono, play_mode, output),
+            daemon=True,
+        )
+        thread.start()
+
+    def _run_build_custom(self, bank_paths, pad_notes, root_pc, output_dir, program_name,
+                           force_mono, play_mode, output):
+        def progress(done, total):
+            self.after(0, lambda: self.progress.config(value=100 * done / total))
+
+        try:
+            pgm_path = build.build_custom_program(
+                bank_paths, pad_notes, root_pc, output_dir, program_name, progress,
+                force_mono, play_mode, output)
         except Exception as exc:
             self.after(0, lambda: self._on_build_error(exc))
             return

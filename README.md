@@ -64,10 +64,19 @@ via System Settings > Privacy & Security.
   hit.
 - **Chord row (8 pads)** — pads 1-8 become all 7 diatonic triads plus the
   root chord again an octave up.
+- **Custom** — a different sample per bank (A-D), with manual control over
+  which pad gets which note. Drop a sample into each bank you want to use,
+  then click any pad to pick its note from a dropdown of the current
+  key/scale (or Clear it). Only pads you've explicitly assigned end up in
+  the program; a pad in a bank with no sample dropped in is skipped (with
+  a warning before building) rather than silently guessed at. Each bank's
+  sample is assumed to sit at the key's root pitch near middle C, the same
+  assumption the other modes make — there's no per-bank root-note override
+  yet.
 
 By default the sample's own root pitch is assumed to match the key (at the
 octave nearest middle C) — override it under "Sample's root note" if your
-stab was recorded at a different pitch.
+stab was recorded at a different pitch (Custom mode excepted, per above).
 
 Both tabs let you set each pad's **Output** routing: the main Stereo bus,
 a pair (1-2 or 3-4), or one individual mono output (Channel 1-4) — the
