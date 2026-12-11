@@ -163,7 +163,7 @@ class KeyMapperTab(ttk.Frame):
             self.drop_zone.drop_target_register(DND_FILES)
             self.drop_zone.dnd_bind("<<Drop>>", self._on_drop)
         row += 1
-        ttk.Label(frame, textvariable=self.sample_path, foreground="#006600").grid(
+        ttk.Label(frame, textvariable=self.sample_path).grid(
             row=row, column=0, columnspan=2, sticky="w")
         row += 1
 

@@ -63,7 +63,7 @@ class ChopTab(ttk.Frame):
             self.drop_zone.drop_target_register(DND_FILES)
             self.drop_zone.dnd_bind("<<Drop>>", self._on_drop)
         row += 1
-        ttk.Label(frame, textvariable=self.sample_path, foreground="#006600").grid(
+        ttk.Label(frame, textvariable=self.sample_path).grid(
             row=row, column=0, columnspan=2, sticky="w")
         row += 1
 
@@ -117,7 +117,7 @@ class ChopTab(ttk.Frame):
         ttk.Label(frame, text="(pitch-preserving; leave both blank for no stretch. Detect is a rough "
                                "estimate -- a cappellas with no steady pulse can easily fool it, "
                                "including by exactly half/double -- always check it.)",
-                  wraplength=CANVAS_WIDTH, foreground="#666").grid(
+                  wraplength=CANVAS_WIDTH).grid(
             row=row, column=0, columnspan=2, sticky="w")
         row += 1
 
