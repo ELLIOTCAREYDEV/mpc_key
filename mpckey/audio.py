@@ -107,6 +107,54 @@ def write_wav(path, data, sample_rate=MPC_SAMPLE_RATE):
     sf.write(str(path), data, sample_rate, subtype="PCM_16")
 
 
+def detect_bpm(data, sample_rate=MPC_SAMPLE_RATE, bpm_range=(60.0, 200.0),
+                frame_ms=25.0, hop_ms=10.0):
+    """
+    Rough tempo estimate via short-time energy novelty + autocorrelation:
+    split the signal into overlapping frames, track frame-to-frame energy
+    increases (onsets tend to be energy jumps), then autocorrelate that
+    novelty curve to find its strongest periodicity within `bpm_range`.
+
+    This is a best-effort estimate, not a proper beat tracker -- it works
+    reasonably well on anything with a clear rhythmic pulse, but a cappellas
+    (no drums, no steady pulse) can easily fool it, including by a factor of
+    2 (tapping every other beat). Always meant to be a starting point the
+    user can correct, never trusted blindly.
+    """
+    mono = data if data.ndim == 1 else data.mean(axis=1)
+    frame_size = max(1, int(frame_ms / 1000 * sample_rate))
+    hop = max(1, int(hop_ms / 1000 * sample_rate))
+
+    n_frames = 1 + max(0, (len(mono) - frame_size) // hop)
+    if n_frames < 2:
+        return None
+
+    starts = np.arange(n_frames) * hop
+    frames = np.lib.stride_tricks.sliding_window_view(mono, frame_size)[starts]
+    energy = np.sum(frames ** 2, axis=1)
+
+    novelty = np.diff(energy)
+    novelty = np.maximum(novelty, 0.0)
+    novelty = novelty - novelty.mean()
+
+    frame_rate = sample_rate / hop
+    min_lag = max(1, int(round(frame_rate * 60.0 / bpm_range[1])))
+    max_lag = int(round(frame_rate * 60.0 / bpm_range[0]))
+    max_lag = min(max_lag, len(novelty) - 1)
+    if max_lag <= min_lag:
+        return None
+
+    autocorr = np.correlate(novelty, novelty, mode="full")
+    autocorr = autocorr[len(autocorr) // 2:]
+
+    search = autocorr[min_lag:max_lag + 1]
+    if len(search) == 0 or not np.any(search > 0):
+        return None
+
+    best_lag = min_lag + int(np.argmax(search))
+    return 60.0 * frame_rate / best_lag
+
+
 def bpm_stretch_factor(source_bpm, target_bpm):
     """
     How much longer (>1) or shorter (<1) the audio needs to become to go

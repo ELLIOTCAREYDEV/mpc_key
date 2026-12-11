@@ -82,6 +82,12 @@ click Apply Stretch; leave either field blank for no stretch. This can take
 a few seconds on longer files since it runs a real analysis/resynthesis
 pass rather than a simple resample.
 
+**Detect** next to Source BPM fills it in automatically from the loaded
+acapella (an energy-novelty + autocorrelation estimate, not a proper beat
+tracker). It's only a starting point — a cappellas have no drums or steady
+pulse to lock onto, so it can be wrong, including by exactly half or double
+the real tempo. Always sanity-check the number before stretching.
+
 ## Notes
 
 - Input: WAV, AIFF, or FLAC. MP3 is not supported directly (no bundled

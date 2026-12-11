@@ -106,13 +106,19 @@ class ChopTab(ttk.Frame):
         bpm_frame = ttk.Frame(frame)
         bpm_frame.grid(row=row, column=0, columnspan=2, sticky="w")
         ttk.Label(bpm_frame, text="Source BPM:").pack(side="left")
-        ttk.Entry(bpm_frame, textvariable=self.source_bpm, width=6).pack(side="left", padx=(4, 10))
+        ttk.Entry(bpm_frame, textvariable=self.source_bpm, width=6).pack(side="left", padx=(4, 4))
+        self.detect_bpm_button = ttk.Button(bpm_frame, text="Detect", command=self._on_detect_bpm)
+        self.detect_bpm_button.pack(side="left", padx=(0, 10))
         ttk.Label(bpm_frame, text="Target BPM:").pack(side="left")
         ttk.Entry(bpm_frame, textvariable=self.target_bpm, width=6).pack(side="left", padx=(4, 10))
         self.stretch_button = ttk.Button(bpm_frame, text="Apply Stretch", command=self._on_apply_stretch)
         self.stretch_button.pack(side="left")
-        ttk.Label(bpm_frame, text="(pitch-preserving; leave blank for no stretch)").pack(
-            side="left", padx=(8, 0))
+        row += 1
+        ttk.Label(frame, text="(pitch-preserving; leave both blank for no stretch. Detect is a rough "
+                               "estimate -- a cappellas with no steady pulse can easily fool it, "
+                               "including by exactly half/double -- always check it.)",
+                  wraplength=CANVAS_WIDTH, foreground="#666").grid(
+            row=row, column=0, columnspan=2, sticky="w")
         row += 1
 
         ttk.Separator(frame).grid(row=row, column=0, columnspan=2, sticky="ew", pady=8)
@@ -264,6 +270,28 @@ class ChopTab(ttk.Frame):
             messagebox.showerror("Bad BPM", error)
             return
         self._recompute_audio_data()
+
+    def _on_detect_bpm(self):
+        if self._base_audio is None:
+            messagebox.showwarning("No sample", "Drag in or browse to an acapella first.")
+            return
+        self.detect_bpm_button.config(state="disabled")
+        self.status_text.set("Detecting BPM…")
+        base_audio = self._base_audio
+        thread = threading.Thread(target=self._run_detect_bpm, args=(base_audio,), daemon=True)
+        thread.start()
+
+    def _run_detect_bpm(self, base_audio):
+        bpm = audio.detect_bpm(base_audio)
+        self.after(0, lambda: self._on_detect_bpm_done(bpm))
+
+    def _on_detect_bpm_done(self, bpm):
+        self.detect_bpm_button.config(state="normal")
+        if bpm is None:
+            self.status_text.set("Couldn't detect a BPM for this sample — try entering it manually.")
+            return
+        self.source_bpm.set(f"{bpm:.1f}")
+        self.status_text.set(f"Detected ~{bpm:.1f} BPM — a rough estimate, double-check it.")
 
     def _recompute_audio_data(self):
         """
