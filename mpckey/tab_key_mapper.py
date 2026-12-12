@@ -67,6 +67,8 @@ class KeyMapperTab(ttk.Frame):
         self.pad_comboboxes = {}  # pad_idx -> its ttk.Combobox, for refreshing available choices
         self.copy_from_bank = tk.StringVar(value="A")
         self.copy_to_bank = tk.StringVar(value="B")
+        self.autofill_bank = tk.StringVar(value="A")
+        self.autofill_start_octave = tk.DoubleVar(value=2.0)
         self.key_root = tk.StringVar(value="C")
         self.key_mode = tk.StringVar(value="major")
         self.export_mode = tk.StringVar(value="scale")
@@ -230,8 +232,22 @@ class KeyMapperTab(ttk.Frame):
             parent.columnconfigure(col, weight=1)
 
         bank_letters = [chr(65 + i) for i in range(4)]
+
+        autofill_frame = ttk.Frame(parent)
+        autofill_frame.grid(row=0, column=0, columnspan=4, pady=(0, 4))
+        ttk.Label(autofill_frame, text="Auto-fill Bank").pack(side="left")
+        ttk.OptionMenu(autofill_frame, self.autofill_bank, self.autofill_bank.get(),
+                       *bank_letters).pack(side="left", padx=(4, 8))
+        ttk.Label(autofill_frame, text="starting at octave").pack(side="left")
+        self.autofill_octave_label = ttk.Label(autofill_frame, text="2", width=3)
+        ttk.Scale(autofill_frame, from_=-2, to=6, orient="horizontal", length=140,
+                  variable=self.autofill_start_octave,
+                  command=self._on_autofill_slider_changed).pack(side="left", padx=(4, 4))
+        self.autofill_octave_label.pack(side="left", padx=(0, 8))
+        ttk.Button(autofill_frame, text="Fill", command=self._on_autofill_bank).pack(side="left")
+
         copy_frame = ttk.Frame(parent)
-        copy_frame.grid(row=0, column=0, columnspan=4, pady=(0, 8))
+        copy_frame.grid(row=1, column=0, columnspan=4, pady=(0, 8))
         ttk.Label(copy_frame, text="Copy notes from Bank").pack(side="left")
         ttk.OptionMenu(copy_frame, self.copy_from_bank, self.copy_from_bank.get(),
                        *bank_letters).pack(side="left", padx=(4, 4))
@@ -242,7 +258,7 @@ class KeyMapperTab(ttk.Frame):
 
         for bank_idx in range(4):
             bank_frame = ttk.Frame(parent)
-            bank_frame.grid(row=1, column=bank_idx, padx=4, sticky="n")
+            bank_frame.grid(row=2, column=bank_idx, padx=4, sticky="n")
 
             ttk.Label(bank_frame, text=f"Bank {chr(65 + bank_idx)}", font=("", 10, "bold")).pack()
             drop = tk.Label(bank_frame, text="Drop sample\nor click", relief="groove", width=14,
@@ -401,6 +417,34 @@ class KeyMapperTab(ttk.Frame):
 
         self.status_text.set(
             f"Copied Bank {self.copy_from_bank.get()}'s note layout to Bank {self.copy_to_bank.get()}.")
+
+    def _on_autofill_slider_changed(self, value_str):
+        self.autofill_octave_label.config(text=str(round(float(value_str))))
+
+    def _on_autofill_bank(self):
+        bank_idx = ord(self.autofill_bank.get()) - ord("A")
+        start_octave = round(self.autofill_start_octave.get())
+        root_pc = theory.note_name_to_pc(self.key_root.get())
+        mode = self.key_mode.get()
+        start_midi = (start_octave + 2) * 12 + root_pc
+        notes = theory.scale_notes_from(root_pc, mode, start_midi, count=16)
+
+        for offset in range(16):
+            pad_idx = bank_idx * 16 + offset
+            if offset < len(notes):
+                note = notes[offset]
+                self.pad_notes[pad_idx] = note
+                self.pad_vars[pad_idx].set(theory.midi_to_name(note))
+            else:
+                self.pad_notes.pop(pad_idx, None)
+                self.pad_vars[pad_idx].set("–")
+
+        if notes:
+            self.status_text.set(
+                f"Filled Bank {self.autofill_bank.get()} with {theory.midi_to_name(notes[0])} "
+                f"to {theory.midi_to_name(notes[-1])}. You can still Copy it to other banks below.")
+        else:
+            self.status_text.set("That starting octave is past the top of the usable range.")
 
     def _browse_output(self):
         path = filedialog.askdirectory(title="Choose output folder")

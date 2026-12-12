@@ -126,6 +126,92 @@ def test_build_custom_program_uses_each_pads_own_bank_sample(tmp_path):
     assert _sample_name(data, 20) == ""  # unresolved pad stays empty
 
 
+def test_build_custom_program_duplicate_note_same_bank_stays_distinct(tmp_path):
+    """
+    Regression test: two different pads in the same bank assigned the same
+    note (e.g. via "Copy notes") used to collide once the combined label
+    hit the 16-char PGM name-field cap -- _unique_name's disambiguating
+    suffix got silently truncated back off when written into the PGM,
+    leaving the second pad's entry pointing at the first pad's file
+    instead of its own (which does exist on disk, just unreferenced).
+    """
+    sample = tmp_path / "tone.wav"
+    _write_tone(sample)
+    out_dir = tmp_path / "dup_note_out"
+
+    pgm_path = build.build_custom_program(
+        [str(sample), None, None, None], {0: 60, 1: 60}, theory.note_name_to_pc("C"),
+        out_dir, "SOMEWHATLONGPROGRAMNAME")
+
+    data = pgm_path.read_bytes()
+    name0 = _sample_name(data, 0)
+    name1 = _sample_name(data, 1)
+
+    assert name0 != name1
+    assert (out_dir / f"{name0}.WAV").exists()
+    assert (out_dir / f"{name1}.WAV").exists()
+
+
+def _midi_note(data, pad_idx):
+    return data[pgm.MIDI_SECTION_OFFSET + pad_idx]
+
+
+def _note_pad_reverse(data, note):
+    return data[pgm.MIDI_SECTION_OFFSET + pgm.PAD_MIDI_NOTE_SIZE + note]
+
+
+def test_build_custom_program_same_note_across_banks_stays_independently_reachable(tmp_path):
+    """
+    Regression test: assigning the same musical note to pads in different
+    banks (exactly what "Copy notes" produces) used to leave only the
+    highest pad index reachable via the MIDI note -> pad reverse-lookup
+    table, since the hardware's table can only hold one pad per note and
+    build_custom_program was writing the literal musical note into every
+    assigned pad's midi_note field. Each pad now gets its own pad index as
+    its MIDI note instead, decoupled from the note used for pitch-shifting,
+    so every assigned pad stays independently reachable regardless of how
+    many other pads (in this or any other bank) share the same note.
+    """
+    sample = tmp_path / "tone.wav"
+    _write_tone(sample)
+    out_dir = tmp_path / "same_note_banks_out"
+
+    bank_samples = [str(sample), str(sample), None, None]
+    pad_notes = {0: 60, 16: 60}  # Bank A pad0 and Bank B pad16, same note
+
+    pgm_path = build.build_custom_program(bank_samples, pad_notes, theory.note_name_to_pc("C"),
+                                           out_dir, "SAMENOTE")
+    data = pgm_path.read_bytes()
+
+    note0, note16 = _midi_note(data, 0), _midi_note(data, 16)
+    assert note0 != note16
+    assert _note_pad_reverse(data, note0) == 0
+    assert _note_pad_reverse(data, note16) == 16
+
+
+def test_build_scale_program_has_no_stale_factory_default_notes(tmp_path):
+    """
+    clear_all_pads() never touched the per-pad midi_note field, only
+    sample slots -- any pad a build function doesn't explicitly assign a
+    note to kept the factory template's leftover value (e.g. pad 36
+    defaults to note 60), which could silently steal the MIDI reverse-
+    lookup table's one slot for that note away from a pad that actually
+    has a sample. reset_all_pad_notes() gives every pad a safe baseline
+    (its own pad index) before any mode-specific assignment runs.
+    """
+    sample = tmp_path / "tone.wav"
+    _write_tone(sample)
+    out_dir = tmp_path / "no_stale_out"
+
+    # Only 2 pads assigned -- the other 62 must not retain factory defaults.
+    pgm_path = build.build_custom_program([str(sample), None, None, None], {0: 60},
+                                           theory.note_name_to_pc("C"), out_dir, "NOSTALE")
+    data = pgm_path.read_bytes()
+
+    assert _midi_note(data, 36) == 36  # not the factory default (60)
+    assert _note_pad_reverse(data, 36) == 36  # pad 36's own (baseline) note, unstolen
+
+
 def test_build_custom_program_no_assigned_pads_writes_empty_program(tmp_path):
     out_dir = tmp_path / "custom_empty_out"
     pgm_path = build.build_custom_program([None, None, None, None], {}, 0, out_dir, "EMPTY")
@@ -144,3 +230,58 @@ def test_play_mode_byte_written_per_pad(tmp_path):
     data = pgm_path.read_bytes()
     off = pgm.PADS_OFFSET + 22  # play_mode byte within sample slot 0
     assert data[off] == build.PLAY_MODE_NOTE_ON
+
+
+def test_unique_name_never_exceeds_max_len_even_with_many_collisions():
+    base = "A" * 16  # already at the cap -- no room to just append a suffix
+    used = set()
+    names = [build._unique_name(base, used) for _ in range(12)]
+
+    assert len(names) == len(set(names))  # all distinct
+    assert all(len(n) <= 16 for n in names)  # never overflows the PGM field
+
+
+def _simulated_dos_short_name(long_name, used_short_names):
+    """A faithful-enough simulation of Windows/DOS 8.3 short-name generation,
+    to check our own names don't collide once a filesystem auto-truncates
+    them -- the MPC1000 almost certainly resolves files this way
+    internally, even though it displays the long name from the PGM."""
+    valid = "".join(c for c in long_name.upper() if c.isalnum())
+    base6 = valid[:6] if valid else "NONAME"
+    candidate = base6
+    n = 1
+    while candidate in used_short_names:
+        n += 1
+        suffix = f"~{n}"
+        candidate = f"{base6[:8 - len(suffix)]}{suffix}"
+    used_short_names.add(candidate)
+    return candidate
+
+
+def test_custom_program_names_survive_8_3_short_name_truncation(tmp_path):
+    """
+    Regression test: item_tag (bank+pad) must come before the program tag
+    in each filename, not after -- otherwise every file in one build
+    shares a long common prefix and would only differ, under 8.3 short-
+    name truncation, by an auto-incrementing suffix neither we nor the
+    PGM control. That's indistinguishable in principle from the earlier
+    truncation bug (same-bank-same-note collision), just happening a
+    layer down, at the filesystem rather than the PGM's own field.
+    """
+    sample = tmp_path / "tone.wav"
+    _write_tone(sample)
+    out_dir = tmp_path / "shortname_out"
+
+    bank_samples = [str(sample)] * 4
+    pad_notes = {i * 16: 60 for i in range(4)}  # same note, every bank
+
+    build.build_custom_program(bank_samples, pad_notes, theory.note_name_to_pc("C"),
+                                out_dir, "MYCUSTOMPROGRAM")
+
+    wavs = sorted(w.stem for w in out_dir.glob("*.WAV"))
+    assert len(wavs) == 4
+
+    used_short_names = set()
+    short_names = [_simulated_dos_short_name(name, used_short_names) for name in wavs]
+    assert len(short_names) == len(set(short_names))
+
