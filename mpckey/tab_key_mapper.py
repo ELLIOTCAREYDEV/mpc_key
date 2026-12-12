@@ -10,6 +10,7 @@ import tkinter as tk
 from . import audio, build, pgm, theory
 from .dnd import DND_FILES, HAVE_DND
 from .playback import Player
+from .scrollable import ScrollableFrame
 
 OUTPUT_CHOICES = [
     ("stereo", "Stereo", pgm.OUTPUT_STEREO),
@@ -95,7 +96,9 @@ class KeyMapperTab(ttk.Frame):
 
     def _build_ui(self):
         pad = {"padx": 10, "pady": 6}
-        frame = ttk.Frame(self)
+        self.scroll = ScrollableFrame(self)
+        self.scroll.pack(fill="both", expand=True)
+        frame = ttk.Frame(self.scroll.content)
         frame.pack(fill="both", expand=True, **pad)
         frame.columnconfigure(0, weight=1)
         frame.columnconfigure(1, weight=1)
