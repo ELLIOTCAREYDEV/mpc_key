@@ -11,12 +11,24 @@ FULL_VELOCITY = (0, 127)  # (range_lower, range_upper)
 CHOP_BASE_MIDI_NOTE = 36  # arbitrary ascending-chromatic base; chops have no "key"
 
 
-def _unique_name(base, used_names):
-    name = base
+def _unique_name(base, used_names, max_len=16):
+    """
+    Disambiguate `base` against `used_names` by appending a counter -- but
+    shrink `base` itself to make room for it, rather than appending past
+    max_len and relying on a later truncation step to clean it up. That
+    later truncation (pgm.sanitize_sample_name, applied when the name is
+    written into the PGM's fixed-width sample-name field) doesn't know a
+    suffix was ever added: it would just cut it back off, leaving two
+    different pads' names identical in the PGM even though their actual
+    WAV files on disk differ -- so whichever pad lost its suffix ends up
+    silently pointing at the other pad's audio.
+    """
+    name = base[:max_len]
     n = 1
     while name in used_names:
         n += 1
-        name = f"{base}{n}"
+        suffix = str(n)
+        name = f"{base[:max_len - len(suffix)]}{suffix}"
     used_names.add(name)
     return name
 
@@ -113,7 +125,13 @@ def build_custom_program(bank_samples, pad_notes, root_pc, out_dir, program_name
         bank_idx = pad_idx // 16
         base_audio = bank_audio.get(bank_idx)
         if base_audio is not None:
-            item_tag = f"B{bank_idx + 1}_{theory.midi_to_name(note)}"
+            # The pad offset (not just bank+note) is embedded so two pads
+            # never produce the same tag -- unlike the other build modes,
+            # Custom mode lets the same note be assigned to more than one
+            # pad in the same bank (including via "Copy notes"), which
+            # would otherwise collide.
+            pad_offset = pad_idx % 16
+            item_tag = f"B{bank_idx + 1}P{pad_offset + 1}_{theory.midi_to_name(note)}"
             label = _program_sample_label(program_name, item_tag)
             name = _write_pitched_sample(base_audio, note - ref_midi, out_dir, label, used_names)
             pgm.set_sample_slot(buf, pad_idx, 0, name, level=100,

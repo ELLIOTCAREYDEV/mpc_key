@@ -126,6 +126,32 @@ def test_build_custom_program_uses_each_pads_own_bank_sample(tmp_path):
     assert _sample_name(data, 20) == ""  # unresolved pad stays empty
 
 
+def test_build_custom_program_duplicate_note_same_bank_stays_distinct(tmp_path):
+    """
+    Regression test: two different pads in the same bank assigned the same
+    note (e.g. via "Copy notes") used to collide once the combined label
+    hit the 16-char PGM name-field cap -- _unique_name's disambiguating
+    suffix got silently truncated back off when written into the PGM,
+    leaving the second pad's entry pointing at the first pad's file
+    instead of its own (which does exist on disk, just unreferenced).
+    """
+    sample = tmp_path / "tone.wav"
+    _write_tone(sample)
+    out_dir = tmp_path / "dup_note_out"
+
+    pgm_path = build.build_custom_program(
+        [str(sample), None, None, None], {0: 60, 1: 60}, theory.note_name_to_pc("C"),
+        out_dir, "SOMEWHATLONGPROGRAMNAME")
+
+    data = pgm_path.read_bytes()
+    name0 = _sample_name(data, 0)
+    name1 = _sample_name(data, 1)
+
+    assert name0 != name1
+    assert (out_dir / f"{name0}.WAV").exists()
+    assert (out_dir / f"{name1}.WAV").exists()
+
+
 def test_build_custom_program_no_assigned_pads_writes_empty_program(tmp_path):
     out_dir = tmp_path / "custom_empty_out"
     pgm_path = build.build_custom_program([None, None, None, None], {}, 0, out_dir, "EMPTY")
@@ -144,3 +170,13 @@ def test_play_mode_byte_written_per_pad(tmp_path):
     data = pgm_path.read_bytes()
     off = pgm.PADS_OFFSET + 22  # play_mode byte within sample slot 0
     assert data[off] == build.PLAY_MODE_NOTE_ON
+
+
+def test_unique_name_never_exceeds_max_len_even_with_many_collisions():
+    base = "A" * 16  # already at the cap -- no room to just append a suffix
+    used = set()
+    names = [build._unique_name(base, used) for _ in range(12)]
+
+    assert len(names) == len(set(names))  # all distinct
+    assert all(len(n) <= 16 for n in names)  # never overflows the PGM field
+
