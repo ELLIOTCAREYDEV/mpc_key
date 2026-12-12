@@ -64,8 +64,12 @@ class KeyMapperTab(ttk.Frame):
         self.bank_sample_paths = [tk.StringVar(value="") for _ in range(4)]
         self.bank_sample_display = [tk.StringVar(value="(none)") for _ in range(4)]
         self.pad_notes = {}  # pad_idx (0-63) -> midi_note, only for assigned pads
-        self.pad_vars = {}  # pad_idx -> its dropdown's StringVar
-        self.pad_comboboxes = {}  # pad_idx -> its ttk.Combobox, for refreshing available choices
+        self.custom_pad_buttons = {}  # pad_idx -> its button in Custom mode's pad grid
+        self.octave_buttons = {}  # octave -> its picker button
+        self.note_buttons = {}  # pitch class -> its picker button
+        self.active_custom_pad = None  # pad_idx currently selected for editing, or None
+        self.picker_octave = 3  # current picker selection -- combines with picker_note_pc
+        self.picker_note_pc = None  # pitch class 0-11; set once the note row is first built
         self.copy_from_bank = tk.StringVar(value="A")
         self.copy_to_bank = tk.StringVar(value="B")
         self.autofill_bank = tk.StringVar(value="A")
@@ -248,6 +252,16 @@ class KeyMapperTab(ttk.Frame):
 
         bank_letters = [chr(65 + i) for i in range(4)]
 
+        # A plain (non-ttk) button is used everywhere in this section --
+        # for the pad grid and both picker rows -- because its assignment
+        # state is shown via background color/relief, which ttk's themed
+        # buttons don't reliably expose cross-platform. Grabbed once here
+        # so "unhighlight" can restore the exact platform default rather
+        # than guessing a named color that might not exist on this theme.
+        probe = tk.Button(parent)
+        self._button_default_bg = probe.cget("background")
+        probe.destroy()
+
         autofill_frame = ttk.Frame(parent)
         autofill_frame.grid(row=0, column=0, columnspan=4, pady=(0, 4))
         ttk.Label(autofill_frame, text="Auto-fill Bank").pack(side="left")
@@ -271,9 +285,35 @@ class KeyMapperTab(ttk.Frame):
                        *bank_letters).pack(side="left", padx=(4, 4))
         ttk.Button(copy_frame, text="Copy", command=self._on_copy_bank_notes).pack(side="left", padx=(6, 0))
 
+        # The note-assignment picker: click a pad below to select it, then
+        # click an octave and a note here -- either one immediately (re)
+        # assigns and previews the selected pad, so both can be clicked in
+        # any order while auditioning different notes for it.
+        picker_frame = ttk.Frame(parent)
+        picker_frame.grid(row=2, column=0, columnspan=4, pady=(0, 8))
+        self.picker_status = tk.StringVar(value="Click a pad below, then an octave + note to assign it.")
+        ttk.Label(picker_frame, textvariable=self.picker_status).grid(
+            row=0, column=0, columnspan=2, sticky="w")
+
+        ttk.Label(picker_frame, text="Octave:").grid(row=1, column=0, sticky="e", padx=(0, 4))
+        octave_row = ttk.Frame(picker_frame)
+        octave_row.grid(row=1, column=1, sticky="w")
+        for octave in range(-2, 9):
+            btn = tk.Button(octave_row, text=str(octave), width=3,
+                             command=lambda o=octave: self._on_octave_picked(o))
+            btn.pack(side="left", padx=1)
+            self.octave_buttons[octave] = btn
+
+        ttk.Label(picker_frame, text="Note:").grid(row=2, column=0, sticky="e", padx=(0, 4))
+        self.note_row = ttk.Frame(picker_frame)
+        self.note_row.grid(row=2, column=1, sticky="w")
+
+        ttk.Button(picker_frame, text="Clear Pad", command=self._on_clear_active_pad).grid(
+            row=3, column=1, sticky="w", pady=(4, 0))
+
         for bank_idx in range(4):
             bank_frame = ttk.Frame(parent)
-            bank_frame.grid(row=2, column=bank_idx, padx=4, sticky="n")
+            bank_frame.grid(row=4, column=bank_idx, padx=4, sticky="n")
 
             ttk.Label(bank_frame, text=f"Bank {chr(65 + bank_idx)}", font=("", 10, "bold")).pack()
             drop = tk.Label(bank_frame, text="Drop sample\nor click", relief="groove", width=14,
@@ -291,19 +331,13 @@ class KeyMapperTab(ttk.Frame):
             for r in range(4):
                 for c in range(4):
                     pad_idx = bank_idx * 16 + r * 4 + c
-                    var = tk.StringVar(value="–")
-                    combo = ttk.Combobox(grid_frame, textvariable=var, state="readonly", width=5)
-                    combo.grid(row=r, column=c, padx=1, pady=1)
-                    combo.bind("<<ComboboxSelected>>", lambda e, p=pad_idx: self._on_pad_note_selected(p))
-                    # Re-preview an already-assigned pad on a plain click,
-                    # before the dropdown opens -- <<ComboboxSelected>> only
-                    # fires when the value actually changes, so this is the
-                    # only way to re-hear a pad without reassigning it.
-                    combo.bind("<Button-1>", lambda e, p=pad_idx: self._on_pad_clicked(p))
-                    self.pad_vars[pad_idx] = var
-                    self.pad_comboboxes[pad_idx] = combo
+                    btn = tk.Button(grid_frame, text="–", width=5,
+                                     command=lambda p=pad_idx: self._on_pad_button_clicked(p))
+                    btn.grid(row=r, column=c, padx=1, pady=1)
+                    self.custom_pad_buttons[pad_idx] = btn
 
-        self._refresh_pad_note_choices()
+        self._refresh_note_picker_buttons()
+        self._refresh_octave_highlight()
 
     def _build_preview_section(self, parent):
         """
@@ -457,7 +491,7 @@ class KeyMapperTab(ttk.Frame):
 
     def _on_key_changed(self, *_args):
         self._update_mode_visibility()
-        self._refresh_pad_note_choices()
+        self._refresh_note_picker_buttons()
         self._refresh_preview_grid()
         if self._auto_name_dirty:
             return
@@ -509,50 +543,116 @@ class KeyMapperTab(ttk.Frame):
         if path:
             self._set_bank_sample(bank_idx, path)
 
-    def _refresh_pad_note_choices(self):
+    def _refresh_note_picker_buttons(self):
         """
-        Recomputes the current key/scale's note list and pushes it into
-        every pad's dropdown -- called on construction and whenever the key
-        or mode changes, so the choices on offer always match. A pad
-        already assigned a note keeps it even if that note isn't in the
-        freshly recomputed list; it just won't be a pickable option until
-        reassigned.
+        Rebuilds the note row for the current key/scale -- e.g. changing
+        the mode changes which pitch classes are in-scale. Called on
+        construction and whenever the key or mode changes. The octave row
+        never needs rebuilding (it's just every possible octave), only
+        re-highlighting.
         """
+        for widget in self.note_row.winfo_children():
+            widget.destroy()
+        self.note_buttons = {}
+
         root_pc = theory.note_name_to_pc(self.key_root.get())
         mode = self.key_mode.get()
-        ref_midi = theory.nearest_root_midi(root_pc)
-        notes = theory.scale_window(root_pc, mode, ref_midi, count=pgm.PAD_COUNT)
-        note_names = [theory.midi_to_name(n) for n in notes]
+        note_pcs = [(root_pc + interval) % 12 for interval in theory.SCALE_INTERVALS[mode]]
 
-        self._scale_notes_by_name = dict(zip(note_names, notes))
-        choices = ["–"] + note_names
-        for combo in self.pad_comboboxes.values():
-            combo["values"] = choices
+        if self.picker_note_pc not in note_pcs:
+            self.picker_note_pc = note_pcs[0]
 
-    def _on_pad_clicked(self, pad_idx):
-        """Re-preview a pad's already-assigned note on a plain click,
-        without changing it -- runs before the dropdown opens."""
+        for pc in note_pcs:
+            btn = tk.Button(self.note_row, text=theory.NOTE_NAMES[pc], width=3,
+                             command=lambda p=pc: self._on_note_picked(p))
+            btn.pack(side="left", padx=1)
+            self.note_buttons[pc] = btn
+
+        self._refresh_note_highlight()
+
+    def _refresh_octave_highlight(self):
+        for octave, btn in self.octave_buttons.items():
+            selected = octave == self.picker_octave
+            btn.config(relief="sunken" if selected else "raised",
+                       bg="#3fa7ff" if selected else self._button_default_bg)
+
+    def _refresh_note_highlight(self):
+        for pc, btn in self.note_buttons.items():
+            selected = pc == self.picker_note_pc
+            btn.config(relief="sunken" if selected else "raised",
+                       bg="#3fa7ff" if selected else self._button_default_bg)
+
+    def _refresh_pad_highlight(self):
+        for pad_idx, btn in self.custom_pad_buttons.items():
+            selected = pad_idx == self.active_custom_pad
+            btn.config(relief="sunken" if selected else "raised",
+                       bg="#ffd27f" if selected else self._button_default_bg)
+
+    def _on_pad_button_clicked(self, pad_idx):
+        """
+        Clicking a pad selects it for editing (click it again to
+        deselect): the picker rows jump to show its current note (if any)
+        and it previews immediately, exactly as before. With a pad
+        selected, every subsequent octave/note click (re)assigns and
+        previews it -- "click the pad, then the note" as the whole flow.
+        """
+        if self.active_custom_pad == pad_idx:
+            self.active_custom_pad = None
+            self._refresh_pad_highlight()
+            self.picker_status.set("Click a pad below, then an octave + note to assign it.")
+            return
+
+        self.active_custom_pad = pad_idx
         note = self.pad_notes.get(pad_idx)
-        if note is None:
-            return
-        bank_idx = pad_idx // 16
-        bank_sample = self.bank_sample_paths[bank_idx].get()
-        self._preview_custom_pad(bank_sample, note)
+        if note is not None:
+            self.picker_octave = note // 12 - 2
+            self.picker_note_pc = note % 12
+            self._refresh_octave_highlight()
+            self._refresh_note_highlight()
+        self._refresh_pad_highlight()
 
-    def _on_pad_note_selected(self, pad_idx):
-        name = self.pad_vars[pad_idx].get()
-        if name == "–":
-            self.pad_notes.pop(pad_idx, None)
-            return
         bank_idx = pad_idx // 16
         bank_sample = self.bank_sample_paths[bank_idx].get()
-        if not bank_sample:
+        self.picker_status.set(
+            f"Editing pad {pad_idx % 16 + 1} in Bank {chr(65 + bank_idx)} -- "
+            "pick an octave and note, or Clear Pad.")
+        if note is not None:
+            self._preview_custom_pad(bank_sample, note)
+        elif not bank_sample:
+            # Warned once per pad selection, not per octave/note click --
+            # every click (re)assigns, so warning on each one would pop a
+            # dialog for every note auditioned while exploring this pad.
             messagebox.showwarning("No sample for this bank",
                                     f"Drop a sample into Bank {chr(65 + bank_idx)} too, "
                                     "or this pad will be skipped at build time.")
-        note = self._scale_notes_by_name[name]
+
+    def _on_octave_picked(self, octave):
+        self.picker_octave = octave
+        self._refresh_octave_highlight()
+        self._assign_active_pad()
+
+    def _on_note_picked(self, note_pc):
+        self.picker_note_pc = note_pc
+        self._refresh_note_highlight()
+        self._assign_active_pad()
+
+    def _assign_active_pad(self):
+        pad_idx = self.active_custom_pad
+        if pad_idx is None or self.picker_note_pc is None:
+            return
+        note = max(0, min(127, (self.picker_octave + 2) * 12 + self.picker_note_pc))
+        bank_idx = pad_idx // 16
+        bank_sample = self.bank_sample_paths[bank_idx].get()
         self.pad_notes[pad_idx] = note
+        self.custom_pad_buttons[pad_idx].config(text=theory.midi_to_name(note))
         self._preview_custom_pad(bank_sample, note)
+
+    def _on_clear_active_pad(self):
+        pad_idx = self.active_custom_pad
+        if pad_idx is None:
+            return
+        self.pad_notes.pop(pad_idx, None)
+        self.custom_pad_buttons[pad_idx].config(text="–")
 
     def _preview_custom_pad(self, bank_sample, note):
         """Plays what a pad's assignment would sound like -- used both
@@ -581,10 +681,10 @@ class KeyMapperTab(ttk.Frame):
             note = self.pad_notes.get(src_pad)
             if note is not None:
                 self.pad_notes[dst_pad] = note
-                self.pad_vars[dst_pad].set(theory.midi_to_name(note))
+                self.custom_pad_buttons[dst_pad].config(text=theory.midi_to_name(note))
             else:
                 self.pad_notes.pop(dst_pad, None)
-                self.pad_vars[dst_pad].set("–")
+                self.custom_pad_buttons[dst_pad].config(text="–")
 
         self.status_text.set(
             f"Copied Bank {self.copy_from_bank.get()}'s note layout to Bank {self.copy_to_bank.get()}.")
@@ -605,10 +705,10 @@ class KeyMapperTab(ttk.Frame):
             if offset < len(notes):
                 note = notes[offset]
                 self.pad_notes[pad_idx] = note
-                self.pad_vars[pad_idx].set(theory.midi_to_name(note))
+                self.custom_pad_buttons[pad_idx].config(text=theory.midi_to_name(note))
             else:
                 self.pad_notes.pop(pad_idx, None)
-                self.pad_vars[pad_idx].set("–")
+                self.custom_pad_buttons[pad_idx].config(text="–")
 
         if notes:
             self.status_text.set(
