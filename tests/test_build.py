@@ -28,6 +28,31 @@ def test_build_scale_program_fills_64_pads(tmp_path):
     assert _range_bytes(pgm_path.read_bytes(), 0) == (0, 127)
 
 
+def test_build_midi_map_program_has_no_samples_and_unique_notes(tmp_path):
+    out_dir = tmp_path / "midi_map_out"
+
+    pgm_path = build.build_midi_map_program(theory.note_name_to_pc("C"), "major", out_dir, "MIDIMAP")
+
+    assert pgm_path.stat().st_size == pgm.TOTAL_SIZE
+    assert len(list(out_dir.glob("*.WAV"))) == 0  # no audio at all in this mode
+
+    data = pgm_path.read_bytes()
+    major_pcs = {0, 2, 4, 5, 7, 9, 11}
+    notes = []
+    for pad_idx in range(pgm.PAD_COUNT):
+        assert _sample_name(data, pad_idx) == ""  # confirmed fine on hardware: still sends MIDI
+        note = data[pgm.MIDI_SECTION_OFFSET + pad_idx]
+        assert note % 12 in major_pcs
+        notes.append(note)
+
+    assert notes == sorted(notes)
+    assert len(set(notes)) == pgm.PAD_COUNT  # all unique -- no reverse-table collisions
+
+    reverse_offset = pgm.MIDI_SECTION_OFFSET + pgm.PAD_MIDI_NOTE_SIZE
+    for pad_idx, note in enumerate(notes):
+        assert data[reverse_offset + note] == pad_idx
+
+
 def test_build_chord_program_fills_row8(tmp_path):
     sample = tmp_path / "tone.wav"
     _write_tone(sample)

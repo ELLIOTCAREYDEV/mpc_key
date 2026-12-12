@@ -131,6 +131,10 @@ class KeyMapperTab(ttk.Frame):
                          variable=self.export_mode, value="custom",
                          command=self._on_key_changed).grid(row=row, column=0, columnspan=2, sticky="w")
         row += 1
+        ttk.Radiobutton(frame, text="MIDI Note Map — no sample, triggers an external synth over MIDI",
+                         variable=self.export_mode, value="midi_map",
+                         command=self._on_key_changed).grid(row=row, column=0, columnspan=2, sticky="w")
+        row += 1
 
         ttk.Separator(frame).grid(row=row, column=0, columnspan=2, sticky="ew", pady=8)
         row += 1
@@ -149,20 +153,23 @@ class KeyMapperTab(ttk.Frame):
         ttk.Label(root_frame, text="e.g. C3, D#4").pack(side="left", padx=(4, 0))
         row += 1
 
-        ttk.Checkbutton(frame, text="Convert to mono (downmix stereo samples)",
-                         variable=self.force_mono).grid(row=row, column=0, columnspan=2, sticky="w")
+        self.mono_section = ttk.Frame(frame)
+        self.mono_section.grid(row=row, column=0, columnspan=2, sticky="w")
+        ttk.Checkbutton(self.mono_section, text="Convert to mono (downmix stereo samples)",
+                         variable=self.force_mono).pack(anchor="w")
         row += 1
 
-        play_mode_frame = ttk.Frame(frame)
-        play_mode_frame.grid(row=row, column=0, columnspan=2, sticky="w")
-        ttk.Label(play_mode_frame, text="Play mode:").pack(side="left")
-        ttk.Radiobutton(play_mode_frame, text="One Shot", variable=self.play_mode,
+        self.play_mode_section = ttk.Frame(frame)
+        self.play_mode_section.grid(row=row, column=0, columnspan=2, sticky="w")
+        ttk.Label(self.play_mode_section, text="Play mode:").pack(side="left")
+        ttk.Radiobutton(self.play_mode_section, text="One Shot", variable=self.play_mode,
                          value="one_shot").pack(side="left", padx=(8, 0))
-        ttk.Radiobutton(play_mode_frame, text="Note On", variable=self.play_mode,
+        ttk.Radiobutton(self.play_mode_section, text="Note On", variable=self.play_mode,
                          value="note_on").pack(side="left", padx=(8, 0))
         row += 1
 
-        build_output_picker(frame, self.output_routing).grid(row=row, column=0, columnspan=2, sticky="w")
+        self.output_picker_section = build_output_picker(frame, self.output_routing)
+        self.output_picker_section.grid(row=row, column=0, columnspan=2, sticky="w")
         row += 1
 
         ttk.Separator(frame).grid(row=row, column=0, columnspan=2, sticky="ew", pady=8)
@@ -286,15 +293,38 @@ class KeyMapperTab(ttk.Frame):
         self._refresh_pad_note_choices()
 
     def _update_mode_visibility(self):
-        is_custom = self.export_mode.get() == "custom"
+        export_mode = self.export_mode.get()
+        is_custom = export_mode == "custom"
+        is_midi_map = export_mode == "midi_map"
+        needs_sample = not (is_custom or is_midi_map)
+
         if is_custom:
-            self.single_sample_section.grid_remove()
-            self.root_note_section.grid_remove()
             self.custom_section.grid()
         else:
             self.custom_section.grid_remove()
+
+        if needs_sample:
             self.single_sample_section.grid()
+        else:
+            self.single_sample_section.grid_remove()
+
+        # Meaningful for scale/chord (pitch reference) and midi_map (which
+        # note the 64-pad window centers on) -- not custom mode, where each
+        # bank makes its own fixed root-pitch assumption instead.
+        if is_custom:
+            self.root_note_section.grid_remove()
+        else:
             self.root_note_section.grid()
+
+        # Mono/play-mode/output only matter when real local audio is involved.
+        if is_midi_map:
+            self.mono_section.grid_remove()
+            self.play_mode_section.grid_remove()
+            self.output_picker_section.grid_remove()
+        else:
+            self.mono_section.grid()
+            self.play_mode_section.grid()
+            self.output_picker_section.grid()
 
     # -- Event handlers --------------------------------------------------
 
@@ -306,7 +336,10 @@ class KeyMapperTab(ttk.Frame):
         self._on_key_changed()
 
     def _sample_tag(self, max_len=8):
-        if self.export_mode.get() == "custom":
+        export_mode = self.export_mode.get()
+        if export_mode == "midi_map":
+            return ""  # no sample at all in this mode
+        if export_mode == "custom":
             path = next((p.get() for p in self.bank_sample_paths if p.get()), "")
         else:
             path = self.sample_path.get()
@@ -325,7 +358,8 @@ class KeyMapperTab(ttk.Frame):
         # Condensed to fit the MPC1000's own short on-screen name display,
         # e.g. "RHODESS_FSMI_C8" rather than something that only shows its
         # tail ("...CH4") once the hardware truncates a longer name.
-        export_tag = {"scale": "SC", "chord4": "C4", "chord8": "C8", "custom": "CU"}[self.export_mode.get()]
+        export_tag = {"scale": "SC", "chord4": "C4", "chord8": "C8", "custom": "CU",
+                      "midi_map": "MM"}[self.export_mode.get()]
         prefix = f"{sample_tag}_" if sample_tag else ""
         self.program_name.set(f"{prefix}{key_tag}{mode_tag}_{export_tag}")
 
@@ -468,6 +502,9 @@ class KeyMapperTab(ttk.Frame):
         if self.export_mode.get() == "custom":
             self._on_build_custom()
             return
+        if self.export_mode.get() == "midi_map":
+            self._on_build_midi_map()
+            return
 
         sample = self.sample_path.get().strip()
         if not sample:
@@ -581,12 +618,51 @@ class KeyMapperTab(ttk.Frame):
 
         self.after(0, lambda: self._on_build_done(pgm_path))
 
+    def _on_build_midi_map(self):
+        try:
+            sample_root_midi = self._resolve_root_midi()
+        except Exception:
+            messagebox.showerror("Bad root note", "Couldn't parse the root note (e.g. 'C3').")
+            return
+
+        program_name = self.program_name.get().strip() or "MPC_PROGRAM"
+        output_dir = Path(self.output_dir.get().strip()) / program_name
+        root_pc = theory.note_name_to_pc(self.key_root.get())
+        mode = self.key_mode.get()
+
+        self.build_button.config(state="disabled")
+        self.open_folder_button.config(state="disabled")
+        self.progress.config(value=0)
+        self.status_text.set("Building…")
+
+        thread = threading.Thread(
+            target=self._run_build_midi_map,
+            args=(root_pc, mode, output_dir, program_name, sample_root_midi),
+            daemon=True,
+        )
+        thread.start()
+
+    def _run_build_midi_map(self, root_pc, mode, output_dir, program_name, sample_root_midi):
+        def progress(done, total):
+            self.after(0, lambda: self.progress.config(value=100 * done / total))
+
+        try:
+            pgm_path = build.build_midi_map_program(
+                root_pc, mode, output_dir, program_name, sample_root_midi, progress)
+        except Exception as exc:
+            self.after(0, lambda: self._on_build_error(exc))
+            return
+
+        self.after(0, lambda: self._on_build_done(pgm_path))
+
     def _on_build_done(self, pgm_path):
         self._last_output_path = pgm_path.parent
         self.build_button.config(state="normal")
         self.open_folder_button.config(state="normal")
         self.progress.config(value=100)
-        self.status_text.set(f"Done. Wrote {pgm_path.name} and samples to:\n{pgm_path.parent}")
+        has_samples = any(pgm_path.parent.glob("*.WAV"))
+        suffix = "and samples " if has_samples else ""
+        self.status_text.set(f"Done. Wrote {pgm_path.name} {suffix}to:\n{pgm_path.parent}")
 
     def _on_build_error(self, exc):
         self.build_button.config(state="normal")

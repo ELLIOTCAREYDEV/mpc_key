@@ -102,6 +102,42 @@ def build_scale_program(sample_path, root_pc, mode, out_dir, program_name,
     return pgm_path
 
 
+def build_midi_map_program(root_pc, mode, out_dir, program_name,
+                            sample_root_midi=None, progress=None):
+    """
+    No sample, no audio at all -- just every ascending note of the chosen
+    key/scale written into all 64 pads' MIDI note field, for using the
+    pad grid purely as a scale-constrained MIDI controller to trigger an
+    external synth over MIDI out. Confirmed on hardware that a pad with no
+    sample assigned still sends its MIDI note correctly when hit, so
+    sample_name is left genuinely empty rather than needing a placeholder.
+
+    `sample_root_midi` repurposes the "sample's root note" concept as
+    "which note the 64-pad window is centered on" -- there's no sample
+    here, just a center point for theory.scale_window.
+    """
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    ref_midi = sample_root_midi or theory.nearest_root_midi(root_pc)
+    notes = theory.scale_window(root_pc, mode, ref_midi, count=pgm.PAD_COUNT)
+
+    buf = pgm.load_template()
+    pgm.clear_all_pads(buf)
+    pgm.reset_all_pad_notes(buf)
+
+    total = len(notes)
+    for pad_idx, note in enumerate(notes):
+        pgm.set_pad_midi_note(buf, pad_idx, note)
+        if progress:
+            progress(pad_idx + 1, total)
+
+    pgm.rebuild_note_pad_table(buf)
+    pgm_path = out_dir / f"{program_name}.PGM"
+    pgm.write_program(buf, pgm_path)
+    return pgm_path
+
+
 def build_custom_program(bank_samples, pad_notes, root_pc, out_dir, program_name,
                           progress=None, force_mono=False,
                           play_mode=PLAY_MODE_ONE_SHOT, output=pgm.OUTPUT_STEREO):

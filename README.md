@@ -87,6 +87,14 @@ via System Settings > Privacy & Security.
   than one bank (exactly what "Copy notes" is for) would leave only one of
   them reachable via MIDI. The musical note you picked still determines
   each pad's pitch; it just isn't also the pad's MIDI trigger note.
+- **MIDI Note Map** — no sample needed at all: every ascending note of the
+  chosen key/scale goes straight into all 64 pads' MIDI note field, nothing
+  else. For using the pad grid purely as a scale-constrained MIDI
+  controller to trigger an external synth over MIDI out — hit a pad, it
+  sends the right note, with no wrong-note risk since only scale tones are
+  ever mapped. The output folder has just the `.PGM`, no `.WAV` files.
+  "Sample's root note" still applies here too, repurposed as which note
+  the 64-pad window is centered on rather than a sample's pitch.
 
 By default the sample's own root pitch is assumed to match the key (at the
 octave nearest middle C) — override it under "Sample's root note" if your
