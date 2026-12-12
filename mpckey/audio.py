@@ -107,6 +107,25 @@ def write_wav(path, data, sample_rate=MPC_SAMPLE_RATE):
     sf.write(str(path), data, sample_rate, subtype="PCM_16")
 
 
+def mix_layers(layers, peak_target=PEAK_TARGET):
+    """
+    Sum several pitched layers (e.g. a chord pad's root/third/fifth/octave,
+    each a different length since each is pitched differently), zero-padding
+    the shorter ones to the longest, then peak-normalize -- a reasonable
+    software approximation of what the hardware actually does when a pad's
+    4 sample slots all fire together on one hit (full-velocity overlap).
+    """
+    if not layers:
+        return np.zeros(0)
+    max_len = max(layer.shape[0] for layer in layers)
+    if layers[0].ndim == 1:
+        padded = [np.pad(layer, (0, max_len - layer.shape[0])) for layer in layers]
+    else:
+        padded = [np.pad(layer, ((0, max_len - layer.shape[0]), (0, 0))) for layer in layers]
+    mixed = sum(padded)
+    return _normalize_peak(mixed, peak_target)
+
+
 def detect_bpm(data, sample_rate=MPC_SAMPLE_RATE, bpm_range=(60.0, 200.0),
                 frame_ms=25.0, hop_ms=10.0, preemphasis=0.97):
     """
