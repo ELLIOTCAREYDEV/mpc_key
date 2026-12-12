@@ -125,8 +125,11 @@ one to remove it. Play/Stop plays the whole file with a moving playhead so
 you can find phrase boundaries by ear; Zoom In/Out plus the scrollbar below
 the waveform let you get precise on longer files. Chops are assigned to pads
 starting at pad 1 (continuing into further banks, up to 64 — any beyond
-that are dropped with a warning), each trimmed of leading/trailing silence
-to keep file sizes down, using the same mono, One Shot/Note On, and Output
+that are dropped with a warning). The numbered waveform sections match the
+live pad preview: switch banks using the tabs, click an enabled pad to hear
+its chop, or Stop to stop playback. Narrow sections show their number when
+zoomed in. Each chop is trimmed of leading/trailing silence to keep file
+sizes down, using the same mono, One Shot/Note On, and Output
 choices as the Key Mapper tab. There's no pitch-shifting here — each chop
 plays at its original pitch.
 

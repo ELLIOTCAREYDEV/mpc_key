@@ -40,6 +40,8 @@ class ChopTab(ttk.Frame):
         self.markers = []  # sorted list of fractions (0..1), valid across any length change
         self.zoom_level = 1.0  # 1.0 = whole file fits in CANVAS_WIDTH
         self.player = Player()
+        self._playhead_job = None
+        self.pad_buttons = {}
 
         self._auto_name_dirty = False
         self._build_ui()
@@ -75,8 +77,24 @@ class ChopTab(ttk.Frame):
         row += 1
         self.canvas = tk.Canvas(frame, width=CANVAS_WIDTH, height=CANVAS_HEIGHT, bg="#111111",
                                  highlightthickness=0)
-        self.canvas.grid(row=row, column=0, columnspan=2, sticky="w")
+        self.canvas.grid(row=row, column=0, sticky="w")
         self.canvas.bind("<Button-1>", self._on_canvas_click)
+
+        pads_frame = ttk.Frame(frame)
+        pads_frame.grid(row=row, column=1, padx=(8, 0), sticky="n")
+        ttk.Label(pads_frame, text="Chop pads — click to hear").pack(anchor="w")
+        banks = ttk.Notebook(pads_frame)
+        banks.pack()
+        for bank_idx in range(4):
+            grid_frame = ttk.Frame(banks)
+            banks.add(grid_frame, text=chr(65 + bank_idx))
+            for r in range(4):
+                for c in range(4):
+                    pad_idx = bank_idx * 16 + r * 4 + c
+                    button = ttk.Button(grid_frame, text="–", width=4, state="disabled",
+                                        command=lambda p=pad_idx: self._preview_pad(p))
+                    button.grid(row=r, column=c, padx=1, pady=1)
+                    self.pad_buttons[pad_idx] = button
         row += 1
 
         self.h_scroll = ttk.Scrollbar(frame, orient="horizontal", command=self.canvas.xview)
@@ -203,6 +221,7 @@ class ChopTab(ttk.Frame):
         self._recompute_audio_data()
 
     def _on_new_sample(self, path):
+        self._on_stop()
         self.sample_path.set(path)
         self.markers = []
         self.zoom_level = 1.0
@@ -338,14 +357,20 @@ class ChopTab(ttk.Frame):
         if self.audio_data is not None:
             waveform.draw_waveform(self.canvas, self.audio_data, total_width, CANVAS_HEIGHT)
         waveform.draw_markers(self.canvas, self.markers, total_width, CANVAS_HEIGHT)
+        if self.audio_data is not None:
+            ranges = waveform.chop_boundaries(self.markers, self.audio_data.shape[0])
+            waveform.draw_chop_labels(self.canvas, ranges[:pgm.PAD_COUNT],
+                                      self.audio_data.shape[0], total_width)
 
     def _update_chop_count(self):
-        if self.audio_data is None:
-            self.chop_count_text.set("0 chops")
-            return
-        ranges = waveform.chop_boundaries(self.markers, self.audio_data.shape[0])
+        ranges = (waveform.chop_boundaries(self.markers, self.audio_data.shape[0])
+                  if self.audio_data is not None else [])
         suffix = " (only first 64 will be assigned)" if len(ranges) > pgm.PAD_COUNT else ""
         self.chop_count_text.set(f"{len(ranges)} chops{suffix}")
+        for pad_idx, button in self.pad_buttons.items():
+            assigned = pad_idx < len(ranges)
+            button.config(text=str(pad_idx + 1) if assigned else "–",
+                          state="normal" if assigned else "disabled")
 
     def _on_canvas_click(self, event):
         if self.audio_data is None:
@@ -389,20 +414,35 @@ class ChopTab(ttk.Frame):
     def _on_play(self):
         if self.audio_data is None:
             return
+        self._on_stop()
         self.player.play(self.audio_data)
         self._poll_playhead()
 
     def _on_stop(self):
+        if self._playhead_job is not None:
+            self.after_cancel(self._playhead_job)
+            self._playhead_job = None
         self.player.stop()
         self.canvas.delete("playhead")
 
+    def _preview_pad(self, pad_idx):
+        if self.audio_data is None or not 0 <= pad_idx < pgm.PAD_COUNT:
+            return
+        ranges = waveform.chop_boundaries(self.markers, self.audio_data.shape[0])
+        if pad_idx >= len(ranges):
+            return
+        start, end = ranges[pad_idx]
+        self._on_stop()
+        self.player.play(audio.trim_silence(self.audio_data[start:end]))
+
     def _poll_playhead(self):
+        self._playhead_job = None
         if not self.player.is_playing():
             self.canvas.delete("playhead")
             return
         fraction = self.player.elapsed_seconds() / self.player.duration_seconds()
         waveform.draw_playhead(self.canvas, fraction, self._total_width(), CANVAS_HEIGHT)
-        self.after(PLAYHEAD_POLL_MS, self._poll_playhead)
+        self._playhead_job = self.after(PLAYHEAD_POLL_MS, self._poll_playhead)
 
     # -- Build --------------------------------------------------------------
 

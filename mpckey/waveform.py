@@ -71,6 +71,17 @@ def draw_markers(canvas, markers, width, height, color="#ff9500"):
         canvas.create_line(x, 0, x, height, fill=color, width=2, tags="marker")
 
 
+def draw_chop_labels(canvas, ranges, total_len, width, color="#ffffff"):
+    canvas.delete("chop_label")
+    if not total_len:
+        return
+    for index, (start, end) in enumerate(ranges):
+        left, right = start * width / total_len, end * width / total_len
+        if right - left >= 24:
+            canvas.create_text((left + right) / 2, 10, text=str(index + 1),
+                               fill=color, tags="chop_label")
+
+
 def draw_playhead(canvas, fraction, width, height, color="#ffffff"):
     canvas.delete("playhead")
     x = fraction * width
