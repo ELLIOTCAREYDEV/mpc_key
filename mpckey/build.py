@@ -206,7 +206,7 @@ def build_custom_program(bank_samples, pad_notes, root_pc, out_dir, program_name
 
 def build_chop_program(formatted_audio, markers, out_dir, program_name,
                         progress=None, play_mode=PLAY_MODE_ONE_SHOT, sample_name="CHOP",
-                        output=pgm.OUTPUT_STEREO):
+                        output=pgm.OUTPUT_STEREO, shuffle_pads=False, rng=None):
     """
     Slice `formatted_audio` (already run through audio.format_for_mpc) at the
     given marker fractions (0..1, sorted or not) into chops, trim silence off
@@ -217,6 +217,10 @@ def build_chop_program(formatted_audio, markers, out_dir, program_name,
     filename), baked into each chop's own name so the reference survives
     even if `program_name` is later renamed to something unrelated.
 
+    `shuffle_pads` randomly reorders which pad gets which chop (the chops
+    themselves are unchanged, just their pad positions) -- a "fun random"
+    option for happy-accident remixing; `rng` lets tests pin the shuffle.
+
     Returns (pgm_path, dropped_count) so the caller can warn if there were
     more chops than pads.
     """
@@ -226,6 +230,8 @@ def build_chop_program(formatted_audio, markers, out_dir, program_name,
     ranges = waveform.chop_boundaries(markers, formatted_audio.shape[0])
     dropped = max(0, len(ranges) - pgm.PAD_COUNT)
     ranges = ranges[:pgm.PAD_COUNT]
+    if shuffle_pads:
+        ranges = waveform.shuffle_ranges(ranges, rng)
 
     buf = pgm.load_template()
     pgm.clear_all_pads(buf)
