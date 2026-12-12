@@ -295,6 +295,11 @@ class KeyMapperTab(ttk.Frame):
                     combo = ttk.Combobox(grid_frame, textvariable=var, state="readonly", width=5)
                     combo.grid(row=r, column=c, padx=1, pady=1)
                     combo.bind("<<ComboboxSelected>>", lambda e, p=pad_idx: self._on_pad_note_selected(p))
+                    # Re-preview an already-assigned pad on a plain click,
+                    # before the dropdown opens -- <<ComboboxSelected>> only
+                    # fires when the value actually changes, so this is the
+                    # only way to re-hear a pad without reassigning it.
+                    combo.bind("<Button-1>", lambda e, p=pad_idx: self._on_pad_clicked(p))
                     self.pad_vars[pad_idx] = var
                     self.pad_comboboxes[pad_idx] = combo
 
@@ -524,6 +529,16 @@ class KeyMapperTab(ttk.Frame):
         for combo in self.pad_comboboxes.values():
             combo["values"] = choices
 
+    def _on_pad_clicked(self, pad_idx):
+        """Re-preview a pad's already-assigned note on a plain click,
+        without changing it -- runs before the dropdown opens."""
+        note = self.pad_notes.get(pad_idx)
+        if note is None:
+            return
+        bank_idx = pad_idx // 16
+        bank_sample = self.bank_sample_paths[bank_idx].get()
+        self._preview_custom_pad(bank_sample, note)
+
     def _on_pad_note_selected(self, pad_idx):
         name = self.pad_vars[pad_idx].get()
         if name == "–":
@@ -540,9 +555,9 @@ class KeyMapperTab(ttk.Frame):
         self._preview_custom_pad(bank_sample, note)
 
     def _preview_custom_pad(self, bank_sample, note):
-        """Auto-plays a pad's new assignment right after picking it, since
-        Custom mode's pads are already a click-to-select dropdown -- a
-        separate preview control would double up on that same click."""
+        """Plays what a pad's assignment would sound like -- used both
+        right after picking a new note and when re-clicking an already-
+        assigned pad to hear it again without changing it."""
         if not bank_sample or not Path(bank_sample).exists():
             return
         try:

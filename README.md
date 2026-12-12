@@ -107,8 +107,9 @@ chord layers mixed together in Chord mode. Grayed-out pads aren't part of
 that mode's layout (e.g. only the first 4 or 8 in Chord mode); the whole
 grid stays disabled until a sample is loaded, except in MIDI Note Map,
 where there's never any audio to preview. Custom mode keeps its own
-editable grid instead — picking a note there plays it immediately rather
-than needing a separate preview click.
+editable grid instead — picking a note there plays it immediately, and
+clicking an already-assigned pad again re-plays its current note without
+changing it.
 
 Both tabs let you set each pad's **Output** routing: the main Stereo bus,
 a pair (1-2 or 3-4), or one individual mono output (Channel 1-4) — the
