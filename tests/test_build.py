@@ -93,6 +93,46 @@ def test_output_routing_byte_written_per_pad(tmp_path):
     assert data[off] == pgm.OUTPUT_CHANNEL_3
 
 
+def _sample_name(data, pad_idx):
+    off = pgm.PADS_OFFSET + pad_idx * pgm.PAD_SIZE
+    return data[off:off + 16].rstrip(b"\x00").decode("ascii")
+
+
+def test_build_custom_program_uses_each_pads_own_bank_sample(tmp_path):
+    sample_a = tmp_path / "a.wav"
+    sample_c = tmp_path / "c.wav"
+    _write_tone(sample_a, freq=220.0)
+    _write_tone(sample_c, freq=330.0)
+    out_dir = tmp_path / "custom_out"
+
+    bank_samples = [str(sample_a), None, str(sample_c), None]
+    pad_notes = {
+        0: 60,   # bank A
+        5: 64,   # bank A
+        20: 67,  # bank B -- no sample, should be skipped
+        35: 67,  # bank C
+    }
+
+    pgm_path = build.build_custom_program(bank_samples, pad_notes, theory.note_name_to_pc("C"),
+                                           out_dir, "TESTCUSTOM")
+
+    assert pgm_path.stat().st_size == pgm.TOTAL_SIZE
+    assert len(list(out_dir.glob("*.WAV"))) == 3  # pad 20 skipped, no bank B sample
+
+    data = pgm_path.read_bytes()
+    for pad_idx in (0, 5, 35):
+        assert _sample_name(data, pad_idx) != ""
+        assert _range_bytes(data, pad_idx) == (0, 127)
+    assert _sample_name(data, 20) == ""  # unresolved pad stays empty
+
+
+def test_build_custom_program_no_assigned_pads_writes_empty_program(tmp_path):
+    out_dir = tmp_path / "custom_empty_out"
+    pgm_path = build.build_custom_program([None, None, None, None], {}, 0, out_dir, "EMPTY")
+    assert pgm_path.stat().st_size == pgm.TOTAL_SIZE
+    assert len(list(out_dir.glob("*.WAV"))) == 0
+
+
 def test_play_mode_byte_written_per_pad(tmp_path):
     sample = tmp_path / "tone.wav"
     _write_tone(sample)

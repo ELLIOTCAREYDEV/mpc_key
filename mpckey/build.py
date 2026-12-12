@@ -79,6 +79,58 @@ def build_scale_program(sample_path, root_pc, mode, out_dir, program_name,
     return pgm_path
 
 
+def build_custom_program(bank_samples, pad_notes, root_pc, out_dir, program_name,
+                          progress=None, force_mono=False,
+                          play_mode=PLAY_MODE_ONE_SHOT, output=pgm.OUTPUT_STEREO):
+    """
+    Fills only the pads the user explicitly assigned a note to, each pitched
+    from its own bank's sample -- unlike build_scale_program's single shared
+    sample across all 64 pads.
+
+    `bank_samples`: 4 entries (bank A-D), each a sample path or None.
+    `pad_notes`: {pad_idx (0-63): midi_note} for just the assigned pads;
+    a pad whose bank has no sample is silently skipped (nothing to pitch
+    it from). Each bank's sample is assumed to sit at the key's root pitch
+    near middle C, the same assumption build_scale_program makes.
+    """
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    bank_audio = {}
+    ref_midi = theory.nearest_root_midi(root_pc)
+    for bank_idx, sample_path in enumerate(bank_samples):
+        if sample_path:
+            bank_audio[bank_idx], _sr = audio.format_for_mpc(sample_path, force_mono=force_mono)
+
+    buf = pgm.load_template()
+    pgm.clear_all_pads(buf)
+
+    used_names = set()
+    items = sorted(pad_notes.items())
+    total = len(items)
+    done = 0
+    for pad_idx, note in items:
+        bank_idx = pad_idx // 16
+        base_audio = bank_audio.get(bank_idx)
+        if base_audio is not None:
+            item_tag = f"B{bank_idx + 1}_{theory.midi_to_name(note)}"
+            label = _program_sample_label(program_name, item_tag)
+            name = _write_pitched_sample(base_audio, note - ref_midi, out_dir, label, used_names)
+            pgm.set_sample_slot(buf, pad_idx, 0, name, level=100,
+                                 range_lower=FULL_VELOCITY[0], range_upper=FULL_VELOCITY[1],
+                                 play_mode=play_mode)
+            pgm.set_pad_midi_note(buf, pad_idx, note)
+            pgm.set_pad_output(buf, pad_idx, output)
+        done += 1
+        if progress:
+            progress(done, total)
+
+    pgm.rebuild_note_pad_table(buf)
+    pgm_path = out_dir / f"{program_name}.PGM"
+    pgm.write_program(buf, pgm_path)
+    return pgm_path
+
+
 def build_chop_program(formatted_audio, markers, out_dir, program_name,
                         progress=None, play_mode=PLAY_MODE_ONE_SHOT, sample_name="CHOP",
                         output=pgm.OUTPUT_STEREO):
