@@ -7,8 +7,9 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 import tkinter as tk
 
-from . import build, pgm, theory
+from . import audio, build, pgm, theory
 from .dnd import DND_FILES, HAVE_DND
+from .playback import Player
 
 OUTPUT_CHOICES = [
     ("stereo", "Stereo", pgm.OUTPUT_STEREO),
@@ -69,6 +70,8 @@ class KeyMapperTab(ttk.Frame):
         self.copy_to_bank = tk.StringVar(value="B")
         self.autofill_bank = tk.StringVar(value="A")
         self.autofill_start_octave = tk.DoubleVar(value=2.0)
+        self.preview_pad_buttons = {}  # pad_idx -> its read-only preview-grid button
+        self.preview_player = Player()
         self.key_root = tk.StringVar(value="C")
         self.key_mode = tk.StringVar(value="major")
         self.export_mode = tk.StringVar(value="scale")
@@ -196,6 +199,11 @@ class KeyMapperTab(ttk.Frame):
         self._build_custom_section(self.custom_section)
         row += 1
 
+        self.preview_section = ttk.Frame(frame)
+        self.preview_section.grid(row=row, column=0, columnspan=2, sticky="ew", pady=(4, 0))
+        self._build_preview_section(self.preview_section)
+        row += 1
+
         ttk.Separator(frame).grid(row=row, column=0, columnspan=2, sticky="ew", pady=8)
         row += 1
 
@@ -292,6 +300,99 @@ class KeyMapperTab(ttk.Frame):
 
         self._refresh_pad_note_choices()
 
+    def _build_preview_section(self, parent):
+        """
+        A read-only 4-bank x 4x4 grid (Scale/Chord/MIDI Note Map modes only
+        -- Custom mode has its own editable grid already) showing what's on
+        each pad and, where there's a sample to preview, playing it on
+        click without needing a full Build first.
+        """
+        for col in range(4):
+            parent.columnconfigure(col, weight=1)
+
+        ttk.Label(parent, text="Pad preview — click a pad to hear it",
+                  font=("", 11, "bold")).grid(row=0, column=0, columnspan=4, sticky="w")
+        ttk.Button(parent, text="Stop", command=self.preview_player.stop).grid(
+            row=0, column=3, sticky="e")
+
+        for bank_idx in range(4):
+            bank_frame = ttk.Frame(parent)
+            bank_frame.grid(row=1, column=bank_idx, padx=4, pady=(4, 0), sticky="n")
+            ttk.Label(bank_frame, text=f"Bank {chr(65 + bank_idx)}", font=("", 9)).pack()
+
+            grid_frame = ttk.Frame(bank_frame)
+            grid_frame.pack()
+            for r in range(4):
+                for c in range(4):
+                    pad_idx = bank_idx * 16 + r * 4 + c
+                    btn = ttk.Button(grid_frame, text="–", width=5,
+                                      command=lambda p=pad_idx: self._preview_pad(p))
+                    btn.grid(row=r, column=c, padx=1, pady=1)
+                    self.preview_pad_buttons[pad_idx] = btn
+
+    def _refresh_preview_grid(self):
+        """Recomputes what belongs on each pad for the current key/mode/export
+        mode and updates the read-only preview grid's labels + enabled state."""
+        export_mode = self.export_mode.get()
+        has_sample = bool(self.sample_path.get().strip())
+        root_pc = theory.note_name_to_pc(self.key_root.get())
+        mode = self.key_mode.get()
+        ref_midi = theory.nearest_root_midi(root_pc)
+
+        labels = {}
+        if export_mode in ("scale", "midi_map"):
+            notes = theory.scale_window(root_pc, mode, ref_midi, count=pgm.PAD_COUNT)
+            for pad_idx, note in enumerate(notes):
+                labels[pad_idx] = theory.midi_to_name(note)
+        elif export_mode in ("chord4", "chord8"):
+            degrees = theory.ROW4_DEGREES if export_mode == "chord4" else theory.ROW8_DEGREES
+            for pad_idx, degree in enumerate(degrees):
+                root_n = theory.chord_notes(ref_midi, root_pc, mode, degree)[0]
+                labels[pad_idx] = theory.midi_to_name(root_n)
+
+        can_play = has_sample and export_mode != "midi_map"
+        for pad_idx, btn in self.preview_pad_buttons.items():
+            btn.config(text=labels.get(pad_idx, "–"),
+                       state="normal" if (pad_idx in labels and can_play) else "disabled")
+
+    def _preview_pad(self, pad_idx):
+        """Computes (without building) and plays what this pad would
+        actually sound like -- a single pitched hit for Scale mode, or all
+        4 chord layers mixed together for Chord mode."""
+        sample = self.sample_path.get().strip()
+        if not sample or not Path(sample).exists():
+            return
+        try:
+            base_audio, sr = audio.format_for_mpc(sample, force_mono=self.force_mono.get())
+        except Exception as exc:
+            messagebox.showerror("Couldn't preview", str(exc))
+            return
+
+        root_pc = theory.note_name_to_pc(self.key_root.get())
+        mode = self.key_mode.get()
+        try:
+            ref_midi = self._resolve_root_midi() or theory.nearest_root_midi(root_pc)
+        except Exception:
+            ref_midi = theory.nearest_root_midi(root_pc)
+
+        export_mode = self.export_mode.get()
+        if export_mode == "scale":
+            notes = theory.scale_window(root_pc, mode, ref_midi, count=pgm.PAD_COUNT)
+            if pad_idx >= len(notes):
+                return
+            preview = audio.render_pitched(base_audio, notes[pad_idx] - ref_midi)
+        elif export_mode in ("chord4", "chord8"):
+            degrees = theory.ROW4_DEGREES if export_mode == "chord4" else theory.ROW8_DEGREES
+            if pad_idx >= len(degrees):
+                return
+            chord_notes = theory.chord_notes(ref_midi, root_pc, mode, degrees[pad_idx])
+            layers = [audio.render_pitched(base_audio, n - ref_midi) for n in chord_notes]
+            preview = audio.mix_layers(layers)
+        else:
+            return  # MIDI Note Map has no sample to preview
+
+        self.preview_player.play(preview, sr)
+
     def _update_mode_visibility(self):
         export_mode = self.export_mode.get()
         is_custom = export_mode == "custom"
@@ -300,8 +401,10 @@ class KeyMapperTab(ttk.Frame):
 
         if is_custom:
             self.custom_section.grid()
+            self.preview_section.grid_remove()
         else:
             self.custom_section.grid_remove()
+            self.preview_section.grid()
 
         if needs_sample:
             self.single_sample_section.grid()
@@ -350,6 +453,7 @@ class KeyMapperTab(ttk.Frame):
     def _on_key_changed(self, *_args):
         self._update_mode_visibility()
         self._refresh_pad_note_choices()
+        self._refresh_preview_grid()
         if self._auto_name_dirty:
             return
         sample_tag = self._sample_tag()
@@ -426,11 +530,29 @@ class KeyMapperTab(ttk.Frame):
             self.pad_notes.pop(pad_idx, None)
             return
         bank_idx = pad_idx // 16
-        if not self.bank_sample_paths[bank_idx].get():
+        bank_sample = self.bank_sample_paths[bank_idx].get()
+        if not bank_sample:
             messagebox.showwarning("No sample for this bank",
                                     f"Drop a sample into Bank {chr(65 + bank_idx)} too, "
                                     "or this pad will be skipped at build time.")
-        self.pad_notes[pad_idx] = self._scale_notes_by_name[name]
+        note = self._scale_notes_by_name[name]
+        self.pad_notes[pad_idx] = note
+        self._preview_custom_pad(bank_sample, note)
+
+    def _preview_custom_pad(self, bank_sample, note):
+        """Auto-plays a pad's new assignment right after picking it, since
+        Custom mode's pads are already a click-to-select dropdown -- a
+        separate preview control would double up on that same click."""
+        if not bank_sample or not Path(bank_sample).exists():
+            return
+        try:
+            base_audio, sr = audio.format_for_mpc(bank_sample, force_mono=self.force_mono.get())
+        except Exception:
+            return
+        root_pc = theory.note_name_to_pc(self.key_root.get())
+        ref_midi = theory.nearest_root_midi(root_pc)
+        preview = audio.render_pitched(base_audio, note - ref_midi)
+        self.preview_player.play(preview, sr)
 
     def _on_copy_bank_notes(self):
         from_idx = ord(self.copy_from_bank.get()) - ord("A")

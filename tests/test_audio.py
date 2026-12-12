@@ -88,3 +88,22 @@ def test_detect_bpm_on_click_track():
 
 def test_detect_bpm_returns_none_for_near_empty_input():
     assert audio.detect_bpm(np.zeros(10), 44100) is None
+
+
+def test_mix_layers_sums_and_pads_to_longest():
+    a = np.ones(100) * 0.5
+    b = np.ones(150) * 0.3
+    mixed = audio.mix_layers([a, b])
+    assert len(mixed) == 150
+    assert abs(np.max(np.abs(mixed)) - audio.PEAK_TARGET) < 1e-6
+
+
+def test_mix_layers_handles_stereo():
+    a = np.ones((80, 2)) * 0.4
+    b = np.ones((120, 2)) * 0.2
+    mixed = audio.mix_layers([a, b])
+    assert mixed.shape == (120, 2)
+
+
+def test_mix_layers_empty_list():
+    assert len(audio.mix_layers([])) == 0

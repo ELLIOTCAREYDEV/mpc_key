@@ -100,6 +100,16 @@ By default the sample's own root pitch is assumed to match the key (at the
 octave nearest middle C) — override it under "Sample's root note" if your
 stab was recorded at a different pitch (Custom mode excepted, per above).
 
+**Pad preview** (Scale/Chord/MIDI Note Map) shows a read-only 64-pad grid —
+click any active pad to hear exactly what it would sound like without
+running a full Build first: a single pitched hit in Scale mode, or all 4
+chord layers mixed together in Chord mode. Grayed-out pads aren't part of
+that mode's layout (e.g. only the first 4 or 8 in Chord mode); the whole
+grid stays disabled until a sample is loaded, except in MIDI Note Map,
+where there's never any audio to preview. Custom mode keeps its own
+editable grid instead — picking a note there plays it immediately rather
+than needing a separate preview click.
+
 Both tabs let you set each pad's **Output** routing: the main Stereo bus,
 a pair (1-2 or 3-4), or one individual mono output (Channel 1-4) — the
 single-channel options are meant for a mono sample (naturally mono, or via
