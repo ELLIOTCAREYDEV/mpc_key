@@ -69,11 +69,14 @@ via System Settings > Privacy & Security.
   each pad is itself a dropdown of the current key/scale's notes (pick "–"
   to clear it). Only pads you've explicitly assigned end up in the program;
   picking a note on a pad in a bank with no sample dropped in yet warns
-  right away rather than silently failing at build time. "Copy notes from
-  Bank X to Bank Y" clones one bank's whole note layout onto another
-  (including clearing pads the source bank left unassigned), handy for
-  giving every bank the same pad layout without re-clicking all 16 twice
-  more. Each bank's sample is assumed to sit at the key's root pitch near
+  right away rather than silently failing at build time. "Auto-fill Bank"
+  skips the 16 clicks entirely: drag its octave slider and hit Fill to
+  assign that bank's pads ascending scale notes starting there (e.g.
+  starting at octave 2 naturally spans roughly octaves 2 through 4 across
+  16 pads) — then "Copy notes from Bank X to Bank Y" clones that layout
+  onto the other banks (including clearing pads the source bank left
+  unassigned), so one auto-fill plus a couple of copies sets up all four.
+  Each bank's sample is assumed to sit at the key's root pitch near
   middle C, the same assumption the other modes make — there's no
   per-bank root-note override yet.
 

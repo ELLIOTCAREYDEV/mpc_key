@@ -28,6 +28,22 @@ def test_scale_window_returns_64_in_range_notes():
     assert notes == sorted(notes)
 
 
+def test_scale_notes_from_starts_at_the_given_octave_and_ascends():
+    start_midi = theory.name_to_midi("C2")
+    notes = theory.scale_notes_from(0, "major", start_midi, count=16)
+    assert len(notes) == 16
+    assert theory.midi_to_name(notes[0]) == "C2"
+    assert notes == sorted(notes)
+    major_pcs = {0, 2, 4, 5, 7, 9, 11}
+    assert all(n % 12 in major_pcs for n in notes)
+
+
+def test_scale_notes_from_returns_fewer_near_top_of_midi_range():
+    notes = theory.scale_notes_from(0, "major", 120, count=16)
+    assert 0 < len(notes) < 16
+    assert all(n <= 127 for n in notes)
+
+
 def test_chord_notes_builds_root_third_fifth_octave():
     root, third, fifth, octave = theory.chord_notes(60, 0, "major", 0)
     assert root == 60

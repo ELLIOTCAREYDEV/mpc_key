@@ -98,6 +98,20 @@ def scale_window(root_pc, mode, ref_midi, count=64):
     return all_notes[lo:lo + count]
 
 
+def scale_notes_from(root_pc, mode, start_midi, count=16):
+    """
+    Up to `count` ascending scale-note MIDI numbers starting at or above
+    start_midi, clipped to the valid 0-127 range (returns fewer than
+    `count` if the scale runs out of room near the top of that range).
+    """
+    intervals = SCALE_INTERVALS[mode]
+    scale_pcs = {(root_pc + iv) % 12 for iv in intervals}
+    all_notes = sorted(n for n in range(128) if n % 12 in scale_pcs)
+
+    start_idx = next((i for i, n in enumerate(all_notes) if n >= start_midi), len(all_notes))
+    return all_notes[start_idx:start_idx + count]
+
+
 def degree_to_midi(ref_midi, root_pc, mode, degree_offset):
     """
     Absolute scale-step offset (can exceed 6, meaning further octaves) from
