@@ -30,6 +30,9 @@ class ChopTab(ttk.Frame):
         self.output_routing = tk.StringVar(value="stereo")
         self.source_bpm = tk.StringVar(value="")
         self.target_bpm = tk.StringVar(value="")
+        self.transient_sensitivity = tk.DoubleVar(value=0.5)
+        self.random_chop_count = tk.IntVar(value=8)
+        self.shuffle_pad_order = tk.BooleanVar(value=False)
         self.program_name = tk.StringVar(value="CHOP")
         self.output_dir = tk.StringVar(value=str(DEFAULT_OUTPUT_DIR))
         self.chop_count_text = tk.StringVar(value="0 chops")
@@ -40,6 +43,8 @@ class ChopTab(ttk.Frame):
         self.markers = []  # sorted list of fractions (0..1), valid across any length change
         self.zoom_level = 1.0  # 1.0 = whole file fits in CANVAS_WIDTH
         self.player = Player()
+        self._playhead_job = None
+        self.pad_buttons = {}
 
         self._auto_name_dirty = False
         self._build_ui()
@@ -75,8 +80,24 @@ class ChopTab(ttk.Frame):
         row += 1
         self.canvas = tk.Canvas(frame, width=CANVAS_WIDTH, height=CANVAS_HEIGHT, bg="#111111",
                                  highlightthickness=0)
-        self.canvas.grid(row=row, column=0, columnspan=2, sticky="w")
+        self.canvas.grid(row=row, column=0, sticky="w")
         self.canvas.bind("<Button-1>", self._on_canvas_click)
+
+        pads_frame = ttk.Frame(frame)
+        pads_frame.grid(row=row, column=1, padx=(8, 0), sticky="n")
+        ttk.Label(pads_frame, text="Chop pads — click to hear").pack(anchor="w")
+        banks = ttk.Notebook(pads_frame)
+        banks.pack()
+        for bank_idx in range(4):
+            grid_frame = ttk.Frame(banks)
+            banks.add(grid_frame, text=chr(65 + bank_idx))
+            for r in range(4):
+                for c in range(4):
+                    pad_idx = bank_idx * 16 + r * 4 + c
+                    button = ttk.Button(grid_frame, text="–", width=4, state="disabled",
+                                        command=lambda p=pad_idx: self._preview_pad(p))
+                    button.grid(row=r, column=c, padx=1, pady=1)
+                    self.pad_buttons[pad_idx] = button
         row += 1
 
         self.h_scroll = ttk.Scrollbar(frame, orient="horizontal", command=self.canvas.xview)
@@ -95,6 +116,47 @@ class ChopTab(ttk.Frame):
         ttk.Button(controls_frame, text="Reset Zoom", command=self._on_zoom_reset).pack(
             side="left", padx=(6, 0))
         ttk.Label(controls_frame, textvariable=self.chop_count_text).pack(side="left", padx=(16, 0))
+        row += 1
+
+        ttk.Separator(frame).grid(row=row, column=0, columnspan=2, sticky="ew", pady=8)
+        row += 1
+
+        ttk.Label(frame, text="Auto-chop", font=("", 11, "bold")).grid(
+            row=row, column=0, columnspan=2, sticky="w")
+        row += 1
+        auto_chop_frame = ttk.Frame(frame)
+        auto_chop_frame.grid(row=row, column=0, columnspan=2, sticky="w")
+        ttk.Button(auto_chop_frame, text="Detect Transients",
+                   command=self._on_detect_transients).pack(side="left")
+        ttk.Label(auto_chop_frame, text="Sensitivity:").pack(side="left", padx=(10, 0))
+        ttk.Scale(auto_chop_frame, from_=0.0, to=1.0, orient="horizontal", length=100,
+                  variable=self.transient_sensitivity).pack(side="left", padx=(4, 0))
+        row += 1
+        ttk.Label(frame,
+                  text="(replaces current markers with detected onsets -- lower sensitivity "
+                       "catches more, including false positives; always double-check by ear.)",
+                  wraplength=CANVAS_WIDTH).grid(row=row, column=0, columnspan=2, sticky="w")
+        row += 1
+
+        ttk.Label(frame, text="Fun random options", font=("", 11, "bold")).grid(
+            row=row, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        row += 1
+        random_frame = ttk.Frame(frame)
+        random_frame.grid(row=row, column=0, columnspan=2, sticky="w")
+        ttk.Button(random_frame, text="Random Chops",
+                   command=self._on_random_chops).pack(side="left")
+        ttk.Label(random_frame, text="into").pack(side="left", padx=(8, 0))
+        ttk.Spinbox(random_frame, from_=2, to=pgm.PAD_COUNT, width=4,
+                    textvariable=self.random_chop_count).pack(side="left", padx=(4, 0))
+        ttk.Label(random_frame, text="piece(s)").pack(side="left", padx=(4, 10))
+        ttk.Checkbutton(random_frame, text="Shuffle pad order at build time",
+                         variable=self.shuffle_pad_order).pack(side="left")
+        row += 1
+        ttk.Label(frame,
+                  text="(Random Chops ignores the waveform and scatters that many markers for "
+                       "an instant glitch chop -- click again for a different cut. Shuffle pad "
+                       "order keeps the same chops but randomizes which pad plays which one.)",
+                  wraplength=CANVAS_WIDTH).grid(row=row, column=0, columnspan=2, sticky="w")
         row += 1
 
         ttk.Separator(frame).grid(row=row, column=0, columnspan=2, sticky="ew", pady=8)
@@ -203,6 +265,7 @@ class ChopTab(ttk.Frame):
         self._recompute_audio_data()
 
     def _on_new_sample(self, path):
+        self._on_stop()
         self.sample_path.set(path)
         self.markers = []
         self.zoom_level = 1.0
@@ -338,14 +401,20 @@ class ChopTab(ttk.Frame):
         if self.audio_data is not None:
             waveform.draw_waveform(self.canvas, self.audio_data, total_width, CANVAS_HEIGHT)
         waveform.draw_markers(self.canvas, self.markers, total_width, CANVAS_HEIGHT)
+        if self.audio_data is not None:
+            ranges = waveform.chop_boundaries(self.markers, self.audio_data.shape[0])
+            waveform.draw_chop_labels(self.canvas, ranges[:pgm.PAD_COUNT],
+                                      self.audio_data.shape[0], total_width)
 
     def _update_chop_count(self):
-        if self.audio_data is None:
-            self.chop_count_text.set("0 chops")
-            return
-        ranges = waveform.chop_boundaries(self.markers, self.audio_data.shape[0])
+        ranges = (waveform.chop_boundaries(self.markers, self.audio_data.shape[0])
+                  if self.audio_data is not None else [])
         suffix = " (only first 64 will be assigned)" if len(ranges) > pgm.PAD_COUNT else ""
         self.chop_count_text.set(f"{len(ranges)} chops{suffix}")
+        for pad_idx, button in self.pad_buttons.items():
+            assigned = pad_idx < len(ranges)
+            button.config(text=str(pad_idx + 1) if assigned else "–",
+                          state="normal" if assigned else "disabled")
 
     def _on_canvas_click(self, event):
         if self.audio_data is None:
@@ -361,6 +430,33 @@ class ChopTab(ttk.Frame):
         self.markers = []
         self._redraw()
         self._update_chop_count()
+
+    def _on_detect_transients(self):
+        if self.audio_data is None:
+            messagebox.showwarning("No sample", "Drag in or browse to an acapella first.")
+            return
+        self.markers = audio.detect_transients(
+            self.audio_data, sensitivity=self.transient_sensitivity.get())
+        self._redraw()
+        self._update_chop_count()
+        if self.markers:
+            self.status_text.set(
+                f"Found {len(self.markers)} transient(s) -- adjust Sensitivity and run again, "
+                "or fine-tune by clicking the waveform.")
+        else:
+            self.status_text.set("No clear transients found -- try lowering Sensitivity.")
+
+    def _on_random_chops(self):
+        if self.audio_data is None:
+            messagebox.showwarning("No sample", "Drag in or browse to an acapella first.")
+            return
+        count = max(2, self.random_chop_count.get())
+        self.markers = waveform.random_markers(count - 1)
+        self._redraw()
+        self._update_chop_count()
+        self.status_text.set(
+            f"Randomly chopped into {len(self.markers) + 1} piece(s) -- "
+            "click Random Chops again for a different cut.")
 
     def _set_zoom(self, new_zoom):
         new_zoom = max(1.0, min(MAX_ZOOM, new_zoom))
@@ -389,20 +485,35 @@ class ChopTab(ttk.Frame):
     def _on_play(self):
         if self.audio_data is None:
             return
+        self._on_stop()
         self.player.play(self.audio_data)
         self._poll_playhead()
 
     def _on_stop(self):
+        if self._playhead_job is not None:
+            self.after_cancel(self._playhead_job)
+            self._playhead_job = None
         self.player.stop()
         self.canvas.delete("playhead")
 
+    def _preview_pad(self, pad_idx):
+        if self.audio_data is None or not 0 <= pad_idx < pgm.PAD_COUNT:
+            return
+        ranges = waveform.chop_boundaries(self.markers, self.audio_data.shape[0])
+        if pad_idx >= len(ranges):
+            return
+        start, end = ranges[pad_idx]
+        self._on_stop()
+        self.player.play(audio.trim_silence(self.audio_data[start:end]))
+
     def _poll_playhead(self):
+        self._playhead_job = None
         if not self.player.is_playing():
             self.canvas.delete("playhead")
             return
         fraction = self.player.elapsed_seconds() / self.player.duration_seconds()
         waveform.draw_playhead(self.canvas, fraction, self._total_width(), CANVAS_HEIGHT)
-        self.after(PLAYHEAD_POLL_MS, self._poll_playhead)
+        self._playhead_job = self.after(PLAYHEAD_POLL_MS, self._poll_playhead)
 
     # -- Build --------------------------------------------------------------
 
@@ -419,6 +530,7 @@ class ChopTab(ttk.Frame):
         audio_data = self.audio_data
         markers = list(self.markers)
         sample_name = self._sample_tag() or "CHOP"
+        shuffle_pads = self.shuffle_pad_order.get()
 
         self.build_button.config(state="disabled")
         self.open_folder_button.config(state="disabled")
@@ -427,18 +539,21 @@ class ChopTab(ttk.Frame):
 
         thread = threading.Thread(
             target=self._run_build,
-            args=(audio_data, markers, output_dir, program_name, play_mode, sample_name, output),
+            args=(audio_data, markers, output_dir, program_name, play_mode, sample_name, output,
+                  shuffle_pads),
             daemon=True,
         )
         thread.start()
 
-    def _run_build(self, audio_data, markers, output_dir, program_name, play_mode, sample_name, output):
+    def _run_build(self, audio_data, markers, output_dir, program_name, play_mode, sample_name,
+                    output, shuffle_pads):
         def progress(done, total):
             self.after(0, lambda: self.progress.config(value=100 * done / total))
 
         try:
             pgm_path, dropped = build.build_chop_program(
-                audio_data, markers, output_dir, program_name, progress, play_mode, sample_name, output)
+                audio_data, markers, output_dir, program_name, progress, play_mode, sample_name,
+                output, shuffle_pads=shuffle_pads)
         except Exception as exc:
             self.after(0, lambda: self._on_build_error(exc))
             return

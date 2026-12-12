@@ -125,10 +125,30 @@ one to remove it. Play/Stop plays the whole file with a moving playhead so
 you can find phrase boundaries by ear; Zoom In/Out plus the scrollbar below
 the waveform let you get precise on longer files. Chops are assigned to pads
 starting at pad 1 (continuing into further banks, up to 64 — any beyond
-that are dropped with a warning), each trimmed of leading/trailing silence
-to keep file sizes down, using the same mono, One Shot/Note On, and Output
+that are dropped with a warning). The numbered waveform sections match the
+live pad preview: switch banks using the tabs, click an enabled pad to hear
+its chop, or Stop to stop playback. Narrow sections show their number when
+zoomed in. Each chop is trimmed of leading/trailing silence to keep file
+sizes down, using the same mono, One Shot/Note On, and Output
 choices as the Key Mapper tab. There's no pitch-shifting here — each chop
 plays at its original pitch.
+
+**Detect Transients** auto-places chop markers for you, replacing whatever's
+there — an onset-detection pass (energy-flux novelty peak-picking, the same
+approach behind BPM detection below) rather than a steady beat grid, so it
+follows wherever the actual hits/consonants/phrase starts are. The
+Sensitivity slider trades missed transients for false positives: lower
+catches more (including false ones on busy/noisy material), higher keeps
+only the most obvious hits. Always double-check by ear and nudge markers by
+hand afterward if needed — this is a starting point, not a guarantee.
+
+**Fun random options** — **Random Chops** ignores the waveform entirely and
+scatters that many markers at random (evenly spaced apart so no sliver is
+too thin) for an instant glitch chop; click it again for a different cut
+each time. **Shuffle pad order at build time** keeps your actual chops
+exactly as cut, just randomizes which pad plays which one — a quick way to
+turn a straightforward chop into a happy-accident remix/performance layout
+without touching the waveform at all.
 
 **Time-stretch to BPM** changes the tempo of the whole acapella (before
 chopping) without affecting pitch — a proper WSOLA time-stretch, not the

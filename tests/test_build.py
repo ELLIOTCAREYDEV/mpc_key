@@ -1,3 +1,5 @@
+import random
+
 import numpy as np
 import soundfile as sf
 
@@ -76,6 +78,31 @@ def test_build_chop_program_assigns_pads_and_reports_no_drops(tmp_path):
     assert dropped == 0
     assert pgm_path.stat().st_size == pgm.TOTAL_SIZE
     assert len(list(out_dir.glob("*.WAV"))) == 2
+
+
+def test_build_chop_program_shuffle_pads_keeps_same_chops_different_order(tmp_path):
+    sr = 44100
+    seg_len = int(0.1 * sr)
+    levels = [0.1, 0.2, 0.3, 0.4]
+    data = np.concatenate([np.full(seg_len, level) for level in levels])
+    markers = [0.25, 0.5, 0.75]
+
+    def pad_levels(out_dir, **kwargs):
+        pgm_path, _dropped = build.build_chop_program(data, markers, out_dir, "SHUFTEST", **kwargs)
+        pgm_data = pgm_path.read_bytes()
+        result = []
+        for pad_idx in range(len(levels)):
+            name = _sample_name(pgm_data, pad_idx)
+            wav, _sr = sf.read(out_dir / f"{name}.WAV")
+            result.append(round(float(np.mean(np.abs(wav))), 2))
+        return result
+
+    sequential = pad_levels(tmp_path / "noshuf")
+    assert sequential == levels
+
+    shuffled = pad_levels(tmp_path / "shuf", shuffle_pads=True, rng=random.Random(0))
+    assert sorted(shuffled) == sorted(levels)  # same chops
+    assert shuffled != levels  # just reassigned to different pads
 
 
 def test_build_chop_program_drops_excess_past_64_pads(tmp_path):

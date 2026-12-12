@@ -216,6 +216,74 @@ def detect_bpm(data, sample_rate=MPC_SAMPLE_RATE, bpm_range=(60.0, 200.0),
     return 60.0 * frame_rate / best_lag
 
 
+def detect_transients(data, sample_rate=MPC_SAMPLE_RATE, sensitivity=0.5,
+                       frame_ms=20.0, hop_ms=10.0, min_gap_ms=120.0):
+    """
+    Best-effort onset (transient) detection via energy-flux novelty peak-
+    picking, for auto-placing chop markers instead of clicking the whole
+    waveform by hand. Shares detect_bpm's novelty-curve approach (frame
+    energy, log-compressed so quiet onsets aren't drowned out by loud
+    ones, smoothed to suppress single-frame noise) but picks every local
+    peak above a threshold rather than looking for one dominant period.
+
+    `sensitivity` (0..1) trades missed transients for false positives: it
+    sets how far above the novelty curve's own mean a peak must rise
+    (in standard deviations) to count -- 0 is lenient (more markers, more
+    false positives on sustained/noisy material), 1 is strict (only the
+    most obvious hits). `min_gap_ms` enforces a minimum spacing between
+    accepted peaks so one transient's energy ramp doesn't get counted as
+    several adjacent ones.
+
+    Returns sorted marker fractions (0..1), the same format
+    waveform.toggle_marker/chop_boundaries already expect -- an empty
+    list if the audio is silent, too short, or nothing clears the bar.
+    """
+    mono = data if data.ndim == 1 else data.mean(axis=1)
+    n = len(mono)
+    if n == 0:
+        return []
+
+    frame_size = max(1, int(frame_ms / 1000 * sample_rate))
+    hop = max(1, int(hop_ms / 1000 * sample_rate))
+    n_frames = 1 + max(0, (n - frame_size) // hop)
+    if n_frames < 3:
+        return []
+
+    starts = np.arange(n_frames) * hop
+    frames = np.lib.stride_tricks.sliding_window_view(mono, frame_size)[starts]
+    rms = np.sqrt(np.mean(frames ** 2, axis=1))
+    log_energy = np.log1p(rms * 50.0)
+
+    novelty = np.diff(log_energy)
+    novelty = np.maximum(novelty, 0.0)
+    if len(novelty) >= 3:
+        novelty = np.convolve(novelty, [0.25, 0.5, 0.25], mode="same")
+
+    if novelty.size < 3 or novelty.std() < 1e-9:
+        return []
+
+    sensitivity = max(0.0, min(1.0, sensitivity))
+    threshold = novelty.mean() + (0.5 + 2.5 * sensitivity) * novelty.std()
+    min_gap_frames = max(1, int(round(min_gap_ms / 1000 * sample_rate / hop)))
+
+    peak_frames = []
+    last_peak = -min_gap_frames
+    for i in range(1, len(novelty) - 1):
+        if novelty[i] < threshold:
+            continue
+        if novelty[i] < novelty[i - 1] or novelty[i] < novelty[i + 1]:
+            continue  # only local maxima
+        if i - last_peak < min_gap_frames:
+            continue
+        peak_frames.append(i)
+        last_peak = i
+
+    # novelty[i] is the energy jump into frame i+1, which starts at
+    # starts[i + 1] -- that's the onset's actual sample position.
+    fractions = sorted(min(0.999, starts[i + 1] / n) for i in peak_frames)
+    return fractions
+
+
 def bpm_stretch_factor(source_bpm, target_bpm):
     """
     How much longer (>1) or shorter (<1) the audio needs to become to go

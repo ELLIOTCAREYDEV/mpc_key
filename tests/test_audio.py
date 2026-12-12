@@ -107,3 +107,43 @@ def test_mix_layers_handles_stereo():
 
 def test_mix_layers_empty_list():
     assert len(audio.mix_layers([])) == 0
+
+
+def _make_clicks(positions_s, duration_s, sr=44100, click_ms=10):
+    n_total = int(duration_s * sr)
+    signal = np.zeros(n_total)
+    click_len = int(click_ms / 1000 * sr)
+    click = np.hanning(click_len)
+    for t in positions_s:
+        start = int(t * sr)
+        end = min(start + click_len, n_total)
+        signal[start:end] += click[:end - start]
+    return signal
+
+
+def test_detect_transients_finds_distinct_onsets():
+    sr = 44100
+    duration = 2.5
+    positions = [0.3, 0.9, 1.5, 2.1]
+    signal = _make_clicks(positions, duration, sr)
+
+    markers = audio.detect_transients(signal, sample_rate=sr, sensitivity=0.3)
+    detected_times = [m * duration for m in markers]
+
+    assert len(markers) == len(positions)
+    for expected, detected in zip(positions, detected_times):
+        assert abs(expected - detected) < 0.02
+
+
+def test_detect_transients_empty_or_silent_input():
+    assert audio.detect_transients(np.zeros(0)) == []
+    assert audio.detect_transients(np.zeros(44100)) == []
+
+
+def test_detect_transients_respects_min_gap():
+    sr = 44100
+    # Two "onsets" only 20ms apart -- closer than the default 120ms minimum
+    # gap -- should collapse to at most one detected transient.
+    signal = _make_clicks([0.5, 0.52], duration_s=1.0, sr=sr)
+    markers = audio.detect_transients(signal, sample_rate=sr, sensitivity=0.2)
+    assert len(markers) <= 1
