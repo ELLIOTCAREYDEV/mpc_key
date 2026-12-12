@@ -35,16 +35,26 @@ def _unique_name(base, used_names, max_len=16):
 
 def _program_sample_label(program_name, item_tag):
     """
-    Combine a program-specific tag with an item tag (note name, chord slot,
-    chop index) so same-named samples from different programs don't
-    collide if their WAVs end up copied into the same folder on the
-    MPC1000 -- the program tag is sized dynamically so the item tag (the
-    actual identifying info) is never the part cut by the 16-char hardware
-    sample-name limit.
+    Combine an item tag (note name, chord slot, chop index, or Custom
+    mode's bank+pad) with a program-specific tag, item tag FIRST, so
+    same-named samples from different programs don't collide if their
+    WAVs end up copied into the same folder on the MPC1000 -- the program
+    tag is sized dynamically so the item tag (the actual identifying
+    info) is never the part cut by the 16-char hardware sample-name limit.
+
+    Item tag goes first rather than last because the MPC1000 almost
+    certainly resolves sample files via old-style 8.3 short names
+    internally (standard for hardware this age) even though it displays
+    the full name from the PGM -- so every file sharing one long common
+    prefix (the program tag) would only differ in an auto-incrementing
+    short-name suffix neither we nor the PGM control, risking exactly the
+    kind of "shows the right name, plays the wrong audio" mismatch this
+    ordering avoids by making files distinct within their first few
+    characters regardless of write order.
     """
     reserve = len(item_tag) + 1  # +1 for the separator
     program_tag = pgm.sanitize_sample_name(program_name)[:max(1, 16 - reserve)]
-    return pgm.sanitize_sample_name(f"{program_tag}_{item_tag}")
+    return pgm.sanitize_sample_name(f"{item_tag}_{program_tag}")
 
 
 def _write_pitched_sample(base_audio, semitone_shift, out_dir, label, used_names):

@@ -180,3 +180,48 @@ def test_unique_name_never_exceeds_max_len_even_with_many_collisions():
     assert len(names) == len(set(names))  # all distinct
     assert all(len(n) <= 16 for n in names)  # never overflows the PGM field
 
+
+def _simulated_dos_short_name(long_name, used_short_names):
+    """A faithful-enough simulation of Windows/DOS 8.3 short-name generation,
+    to check our own names don't collide once a filesystem auto-truncates
+    them -- the MPC1000 almost certainly resolves files this way
+    internally, even though it displays the long name from the PGM."""
+    valid = "".join(c for c in long_name.upper() if c.isalnum())
+    base6 = valid[:6] if valid else "NONAME"
+    candidate = base6
+    n = 1
+    while candidate in used_short_names:
+        n += 1
+        suffix = f"~{n}"
+        candidate = f"{base6[:8 - len(suffix)]}{suffix}"
+    used_short_names.add(candidate)
+    return candidate
+
+
+def test_custom_program_names_survive_8_3_short_name_truncation(tmp_path):
+    """
+    Regression test: item_tag (bank+pad) must come before the program tag
+    in each filename, not after -- otherwise every file in one build
+    shares a long common prefix and would only differ, under 8.3 short-
+    name truncation, by an auto-incrementing suffix neither we nor the
+    PGM control. That's indistinguishable in principle from the earlier
+    truncation bug (same-bank-same-note collision), just happening a
+    layer down, at the filesystem rather than the PGM's own field.
+    """
+    sample = tmp_path / "tone.wav"
+    _write_tone(sample)
+    out_dir = tmp_path / "shortname_out"
+
+    bank_samples = [str(sample)] * 4
+    pad_notes = {i * 16: 60 for i in range(4)}  # same note, every bank
+
+    build.build_custom_program(bank_samples, pad_notes, theory.note_name_to_pc("C"),
+                                out_dir, "MYCUSTOMPROGRAM")
+
+    wavs = sorted(w.stem for w in out_dir.glob("*.WAV"))
+    assert len(wavs) == 4
+
+    used_short_names = set()
+    short_names = [_simulated_dos_short_name(name, used_short_names) for name in wavs]
+    assert len(short_names) == len(set(short_names))
+
