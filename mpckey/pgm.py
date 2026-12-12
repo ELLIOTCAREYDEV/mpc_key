@@ -108,6 +108,21 @@ def set_pad_midi_note(buf, pad_idx, midi_note):
     buf[MIDI_SECTION_OFFSET + pad_idx] = max(0, min(127, midi_note))
 
 
+def reset_all_pad_notes(buf):
+    """
+    Sets every pad's midi_note to its own pad index (0-63) -- a safe,
+    inherently-unique baseline. clear_all_pads() only resets sample slots,
+    never this field, so any pad a build function doesn't explicitly
+    assign a note to keeps the factory template's leftover value (e.g.
+    pad 36 defaults to note 60) -- which can silently steal the MIDI
+    reverse-lookup table's single slot for that note away from a pad that
+    actually has a sample, even though that stale pad has none. Call this
+    before any mode-specific per-pad note assignment.
+    """
+    for pad_idx in range(PAD_COUNT):
+        set_pad_midi_note(buf, pad_idx, pad_idx)
+
+
 def set_pad_output(buf, pad_idx, output):
     offset = PADS_OFFSET + pad_idx * PAD_SIZE + OUTPUT_OFFSET_IN_PAD
     buf[offset] = output

@@ -152,6 +152,66 @@ def test_build_custom_program_duplicate_note_same_bank_stays_distinct(tmp_path):
     assert (out_dir / f"{name1}.WAV").exists()
 
 
+def _midi_note(data, pad_idx):
+    return data[pgm.MIDI_SECTION_OFFSET + pad_idx]
+
+
+def _note_pad_reverse(data, note):
+    return data[pgm.MIDI_SECTION_OFFSET + pgm.PAD_MIDI_NOTE_SIZE + note]
+
+
+def test_build_custom_program_same_note_across_banks_stays_independently_reachable(tmp_path):
+    """
+    Regression test: assigning the same musical note to pads in different
+    banks (exactly what "Copy notes" produces) used to leave only the
+    highest pad index reachable via the MIDI note -> pad reverse-lookup
+    table, since the hardware's table can only hold one pad per note and
+    build_custom_program was writing the literal musical note into every
+    assigned pad's midi_note field. Each pad now gets its own pad index as
+    its MIDI note instead, decoupled from the note used for pitch-shifting,
+    so every assigned pad stays independently reachable regardless of how
+    many other pads (in this or any other bank) share the same note.
+    """
+    sample = tmp_path / "tone.wav"
+    _write_tone(sample)
+    out_dir = tmp_path / "same_note_banks_out"
+
+    bank_samples = [str(sample), str(sample), None, None]
+    pad_notes = {0: 60, 16: 60}  # Bank A pad0 and Bank B pad16, same note
+
+    pgm_path = build.build_custom_program(bank_samples, pad_notes, theory.note_name_to_pc("C"),
+                                           out_dir, "SAMENOTE")
+    data = pgm_path.read_bytes()
+
+    note0, note16 = _midi_note(data, 0), _midi_note(data, 16)
+    assert note0 != note16
+    assert _note_pad_reverse(data, note0) == 0
+    assert _note_pad_reverse(data, note16) == 16
+
+
+def test_build_scale_program_has_no_stale_factory_default_notes(tmp_path):
+    """
+    clear_all_pads() never touched the per-pad midi_note field, only
+    sample slots -- any pad a build function doesn't explicitly assign a
+    note to kept the factory template's leftover value (e.g. pad 36
+    defaults to note 60), which could silently steal the MIDI reverse-
+    lookup table's one slot for that note away from a pad that actually
+    has a sample. reset_all_pad_notes() gives every pad a safe baseline
+    (its own pad index) before any mode-specific assignment runs.
+    """
+    sample = tmp_path / "tone.wav"
+    _write_tone(sample)
+    out_dir = tmp_path / "no_stale_out"
+
+    # Only 2 pads assigned -- the other 62 must not retain factory defaults.
+    pgm_path = build.build_custom_program([str(sample), None, None, None], {0: 60},
+                                           theory.note_name_to_pc("C"), out_dir, "NOSTALE")
+    data = pgm_path.read_bytes()
+
+    assert _midi_note(data, 36) == 36  # not the factory default (60)
+    assert _note_pad_reverse(data, 36) == 36  # pad 36's own (baseline) note, unstolen
+
+
 def test_build_custom_program_no_assigned_pads_writes_empty_program(tmp_path):
     out_dir = tmp_path / "custom_empty_out"
     pgm_path = build.build_custom_program([None, None, None, None], {}, 0, out_dir, "EMPTY")

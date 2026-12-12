@@ -80,6 +80,14 @@ via System Settings > Privacy & Security.
   middle C, the same assumption the other modes make — there's no
   per-bank root-note override yet.
 
+  Each assigned pad's own MIDI note (used for external MIDI/sequencer
+  triggering) is its pad index, not the musical note you picked — the
+  hardware's MIDI-note-to-pad lookup can only hold one pad per note, so if
+  the literal musical note were used there, assigning the same note to more
+  than one bank (exactly what "Copy notes" is for) would leave only one of
+  them reachable via MIDI. The musical note you picked still determines
+  each pad's pitch; it just isn't also the pad's MIDI trigger note.
+
 By default the sample's own root pitch is assumed to match the key (at the
 octave nearest middle C) — override it under "Sample's root note" if your
 stab was recorded at a different pitch (Custom mode excepted, per above).

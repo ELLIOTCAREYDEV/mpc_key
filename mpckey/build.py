@@ -81,6 +81,7 @@ def build_scale_program(sample_path, root_pc, mode, out_dir, program_name,
 
     buf = pgm.load_template()
     pgm.clear_all_pads(buf)
+    pgm.reset_all_pad_notes(buf)
 
     used_names = set()
     total = len(notes)
@@ -126,6 +127,15 @@ def build_custom_program(bank_samples, pad_notes, root_pc, out_dir, program_name
 
     buf = pgm.load_template()
     pgm.clear_all_pads(buf)
+    # Every pad keeps its own pad-index as its MIDI note (see
+    # reset_all_pad_notes) rather than the "musical" note chosen below --
+    # Custom mode's whole point is letting the same note exist on more
+    # than one bank/pad (e.g. via "Copy notes"), and the hardware's MIDI
+    # note -> pad reverse-lookup table can only hold one pad per note. If
+    # we wrote the musical note into that field, only one of the pads
+    # sharing it would ever be reachable (the highest pad index always
+    # wins), even though each pad's own sample/pitch is set correctly.
+    pgm.reset_all_pad_notes(buf)
 
     used_names = set()
     items = sorted(pad_notes.items())
@@ -147,7 +157,6 @@ def build_custom_program(bank_samples, pad_notes, root_pc, out_dir, program_name
             pgm.set_sample_slot(buf, pad_idx, 0, name, level=100,
                                  range_lower=FULL_VELOCITY[0], range_upper=FULL_VELOCITY[1],
                                  play_mode=play_mode)
-            pgm.set_pad_midi_note(buf, pad_idx, note)
             pgm.set_pad_output(buf, pad_idx, output)
         done += 1
         if progress:
@@ -184,6 +193,7 @@ def build_chop_program(formatted_audio, markers, out_dir, program_name,
 
     buf = pgm.load_template()
     pgm.clear_all_pads(buf)
+    pgm.reset_all_pad_notes(buf)
 
     used_names = set()
     total = len(ranges)
@@ -226,6 +236,7 @@ def build_chord_program(sample_path, root_pc, mode, row_size, out_dir, program_n
 
     buf = pgm.load_template()
     pgm.clear_all_pads(buf)
+    pgm.reset_all_pad_notes(buf)
 
     used_names = set()
     total = len(degrees)
