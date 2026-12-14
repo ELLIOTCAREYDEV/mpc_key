@@ -464,3 +464,78 @@ def test_build_drum_variation_program_rejects_bad_variation_counts(tmp_path):
         build.build_drum_variation_program(
             str(sample), build.generate_drum_variations(17), tmp_path / "out2", "TOOMANY")
 
+
+def test_build_drum_kit_program_writes_each_pad_its_own_sample(tmp_path):
+    kick = tmp_path / "kick.wav"
+    snare = tmp_path / "snare.wav"
+    _write_tone(kick, freq=100.0)
+    _write_tone(snare, freq=400.0)
+    out_dir = tmp_path / "drumkit_out"
+
+    pad_settings = {
+        0: {"sample_path": str(kick), "force_mono": False,
+            "play_mode": build.PLAY_MODE_ONE_SHOT, "output": pgm.OUTPUT_STEREO},
+        16: {"sample_path": str(snare), "force_mono": True,
+             "play_mode": build.PLAY_MODE_NOTE_ON, "output": pgm.OUTPUT_CHANNEL_1},
+    }
+    pgm_path = build.build_drum_kit_program(pad_settings, out_dir, "TESTKIT")
+
+    assert pgm_path.stat().st_size == pgm.TOTAL_SIZE
+    assert len(list(out_dir.glob("*.WAV"))) == 2
+
+    data = pgm_path.read_bytes()
+    assert _sample_name(data, 0) != ""
+    assert _sample_name(data, 16) != ""
+    assert _sample_name(data, 1) == ""  # unassigned pad stays empty
+
+    off0 = pgm.PADS_OFFSET + 0 * pgm.PAD_SIZE
+    off16 = pgm.PADS_OFFSET + 16 * pgm.PAD_SIZE
+    assert data[off0 + 22] == build.PLAY_MODE_ONE_SHOT
+    assert data[off16 + 22] == build.PLAY_MODE_NOTE_ON
+    assert data[pgm.PADS_OFFSET + pgm.OUTPUT_OFFSET_IN_PAD] == pgm.OUTPUT_STEREO
+    assert data[off16 + pgm.OUTPUT_OFFSET_IN_PAD] == pgm.OUTPUT_CHANNEL_1
+
+    # Mono setting actually applied to the written audio.
+    mono_wav = next(w for w in out_dir.glob("*.WAV") if "SNARE" in w.stem)
+    mono_data, _sr = sf.read(mono_wav)
+    assert mono_data.ndim == 1
+
+
+def test_build_drum_kit_program_pads_stay_individually_addressable(tmp_path):
+    kick = tmp_path / "kick.wav"
+    _write_tone(kick)
+    out_dir = tmp_path / "drumkit_notes_out"
+    pad_settings = {i: {"sample_path": str(kick)} for i in (0, 1, 16, 32)}
+
+    pgm_path = build.build_drum_kit_program(pad_settings, out_dir, "NOTETEST")
+    data = pgm_path.read_bytes()
+    for pad_idx in (0, 1, 16, 32):
+        assert _midi_note(data, pad_idx) == pad_idx
+        assert _note_pad_reverse(data, pad_idx) == pad_idx
+
+
+def test_build_drum_kit_program_names_dont_collide_across_pads(tmp_path):
+    """Two samples with the same filename stem (from different folders,
+    e.g. two kits each with their own 'kick.wav') must not collide."""
+    dir_a = tmp_path / "kit_a"
+    dir_b = tmp_path / "kit_b"
+    dir_a.mkdir()
+    dir_b.mkdir()
+    kick_a = dir_a / "kick.wav"
+    kick_b = dir_b / "kick.wav"
+    _write_tone(kick_a, freq=100.0)
+    _write_tone(kick_b, freq=500.0)
+    out_dir = tmp_path / "drumkit_dupname_out"
+
+    pad_settings = {
+        0: {"sample_path": str(kick_a)},
+        1: {"sample_path": str(kick_b)},
+    }
+    pgm_path = build.build_drum_kit_program(pad_settings, out_dir, "DUPNAME")
+    data = pgm_path.read_bytes()
+    name0 = _sample_name(data, 0)
+    name1 = _sample_name(data, 1)
+    assert name0 != name1
+    assert (out_dir / f"{name0}.WAV").exists()
+    assert (out_dir / f"{name1}.WAV").exists()
+

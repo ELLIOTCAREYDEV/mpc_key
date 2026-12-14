@@ -461,3 +461,48 @@ def build_drum_variation_program(sample_path, variations, out_dir, program_name,
     pgm_path = out_dir / f"{program_name}.PGM"
     pgm.write_program(buf, pgm_path)
     return pgm_path
+
+
+def build_drum_kit_program(pad_settings, out_dir, program_name, progress=None):
+    """
+    Fills each assigned pad with its own drum-kit sample, one per pad, no
+    pitch-shifting (each plays at its own natural pitch, like a chop).
+
+    `pad_settings`: {pad_idx: {"sample_path", "force_mono", "play_mode",
+    "output"}} -- fully resolved per-pad settings (bank defaults already
+    merged with any per-pad overrides by the caller, e.g. the GUI tab).
+    Every sample is run through audio.format_for_mpc, so an arbitrary kit
+    pulled together from anywhere (mixed sample rates/bit depths/channel
+    counts) comes out MPC1000-ready the same way every other mode here
+    does. Each pad keeps its own pad-index as its MIDI note (see
+    reset_all_pad_notes), same baseline as every other build function.
+    """
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    buf = pgm.load_template()
+    pgm.clear_all_pads(buf)
+    pgm.reset_all_pad_notes(buf)
+
+    used_names = set()
+    items = sorted(pad_settings.items())
+    total = len(items)
+    for done, (pad_idx, settings) in enumerate(items, start=1):
+        base_audio, _sr = audio.format_for_mpc(
+            settings["sample_path"], force_mono=settings.get("force_mono", False))
+        item_tag = Path(settings["sample_path"]).stem.upper()
+        cleaned_tag = "".join(c for c in item_tag if c.isalnum()) or "PAD"
+        label = _program_sample_label(program_name, cleaned_tag[:10])
+        name = _unique_name(pgm.sanitize_sample_name(label), used_names)
+        audio.write_wav(Path(out_dir) / f"{name}.WAV", base_audio)
+        pgm.set_sample_slot(buf, pad_idx, 0, name, level=100,
+                             range_lower=FULL_VELOCITY[0], range_upper=FULL_VELOCITY[1],
+                             play_mode=settings.get("play_mode", PLAY_MODE_ONE_SHOT))
+        pgm.set_pad_output(buf, pad_idx, settings.get("output", pgm.OUTPUT_STEREO))
+        if progress:
+            progress(done, total)
+
+    pgm.rebuild_note_pad_table(buf)
+    pgm_path = out_dir / f"{program_name}.PGM"
+    pgm.write_program(buf, pgm_path)
+    return pgm_path
