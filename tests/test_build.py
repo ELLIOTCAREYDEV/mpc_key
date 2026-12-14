@@ -1,6 +1,7 @@
 import random
 
 import numpy as np
+import pytest
 import soundfile as sf
 
 from mpckey import build, pgm, theory
@@ -336,4 +337,110 @@ def test_custom_program_names_survive_8_3_short_name_truncation(tmp_path):
     used_short_names = set()
     short_names = [_simulated_dos_short_name(name, used_short_names) for name in wavs]
     assert len(short_names) == len(set(short_names))
+
+
+def test_generate_drum_variations_unchecked_options_stay_at_baseline():
+    variations = build.generate_drum_variations(4)
+    for var in variations:
+        assert var["semitone_shift"] == 0.0
+        assert var["level"] == build.DRUM_VAR_BASE_LEVEL
+        assert var["attack"] == build.DRUM_VAR_BASE_ATTACK
+        assert var["decay"] == build.DRUM_VAR_BASE_DECAY
+        assert var["filter_type"] == pgm.FILTER_OFF
+        assert var["filter_freq"] == build.DRUM_VAR_BASE_FILTER_FREQ
+        assert var["filter_res"] == build.DRUM_VAR_BASE_FILTER_RES
+
+
+def test_generate_drum_variations_checked_options_jitter_within_bounds():
+    variations = build.generate_drum_variations(
+        8, vary_pitch=True, pitch_intensity=100, vary_volume=True, volume_intensity=100,
+        vary_envelope=True, envelope_intensity=100, vary_filter=True, filter_intensity=100,
+        rng=random.Random(0))
+
+    assert len(variations) == 8
+    max_cents = build.MAX_PITCH_CENTS / 100
+    for var in variations:
+        assert -max_cents <= var["semitone_shift"] <= max_cents
+        assert 1 <= var["level"] <= 127
+        assert 0 <= var["attack"] <= 127
+        assert 0 <= var["decay"] <= 127
+        assert var["filter_type"] == pgm.FILTER_LOWPASS
+        assert 0 <= var["filter_freq"] <= 127
+        assert 0 <= var["filter_res"] <= 127
+
+    # Not all identical -- actually randomized, not just clamped to one edge.
+    assert len({v["level"] for v in variations}) > 1
+
+
+def test_generate_drum_variations_zero_intensity_is_still_at_baseline():
+    variations = build.generate_drum_variations(
+        4, vary_pitch=True, pitch_intensity=0, vary_volume=True, volume_intensity=0,
+        rng=random.Random(0))
+    for var in variations:
+        assert var["semitone_shift"] == 0.0
+        assert var["level"] == build.DRUM_VAR_BASE_LEVEL
+
+
+def test_generate_drum_variations_same_rng_seed_is_reproducible():
+    a = build.generate_drum_variations(6, vary_pitch=True, pitch_intensity=50, rng=random.Random(42))
+    b = build.generate_drum_variations(6, vary_pitch=True, pitch_intensity=50, rng=random.Random(42))
+    assert a == b
+
+
+def test_build_drum_variation_program_assigns_pads_in_chosen_bank(tmp_path):
+    sample = tmp_path / "kick.wav"
+    _write_tone(sample)
+    out_dir = tmp_path / "drumvar_out"
+
+    variations = build.generate_drum_variations(
+        4, vary_pitch=True, pitch_intensity=50, vary_volume=True, volume_intensity=50,
+        vary_envelope=True, envelope_intensity=50, vary_filter=True, filter_intensity=50,
+        rng=random.Random(1))
+
+    pgm_path = build.build_drum_variation_program(
+        str(sample), variations, out_dir, "DRUMVAR", bank_idx=2)
+
+    assert pgm_path.stat().st_size == pgm.TOTAL_SIZE
+    assert len(list(out_dir.glob("*.WAV"))) == 4
+
+    data = pgm_path.read_bytes()
+    bank_offset = 2 * 16
+    for i, var in enumerate(variations):
+        pad_idx = bank_offset + i
+        assert _sample_name(data, pad_idx) != ""
+        off = pgm.PADS_OFFSET + pad_idx * pgm.PAD_SIZE
+        assert data[off + pgm.ATTACK_OFFSET_IN_PAD] == var["attack"]
+        assert data[off + pgm.DECAY_OFFSET_IN_PAD] == var["decay"]
+        assert data[off + pgm.FILTER1_TYPE_OFFSET_IN_PAD] == var["filter_type"]
+        assert data[off + pgm.FILTER1_FREQ_OFFSET_IN_PAD] == var["filter_freq"]
+        assert data[off + pgm.FILTER1_RES_OFFSET_IN_PAD] == var["filter_res"]
+    # Pads outside the chosen bank are untouched.
+    assert _sample_name(data, 0) == ""
+
+
+def test_build_drum_variation_program_pads_stay_individually_addressable(tmp_path):
+    """Each variation pad keeps its own pad-index MIDI note (same baseline
+    as every other build function) so round-robin assignment across pads
+    -- the whole point of this feature -- stays reachable via MIDI too."""
+    sample = tmp_path / "kick.wav"
+    _write_tone(sample)
+    out_dir = tmp_path / "drumvar_notes_out"
+
+    variations = build.generate_drum_variations(4)
+    pgm_path = build.build_drum_variation_program(str(sample), variations, out_dir, "DRUMVAR")
+    data = pgm_path.read_bytes()
+
+    for pad_idx in range(4):
+        assert _midi_note(data, pad_idx) == pad_idx
+        assert _note_pad_reverse(data, pad_idx) == pad_idx
+
+
+def test_build_drum_variation_program_rejects_bad_variation_counts(tmp_path):
+    sample = tmp_path / "kick.wav"
+    _write_tone(sample)
+    with pytest.raises(ValueError):
+        build.build_drum_variation_program(str(sample), [], tmp_path / "out", "EMPTY")
+    with pytest.raises(ValueError):
+        build.build_drum_variation_program(
+            str(sample), build.generate_drum_variations(17), tmp_path / "out2", "TOOMANY")
 

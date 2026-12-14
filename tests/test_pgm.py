@@ -56,6 +56,48 @@ def test_set_pad_output_byte_offset():
     assert buf[off] == pgm.OUTPUT_PAIR_1_2
 
 
+def test_set_pad_envelope_byte_offsets_and_clamping():
+    buf = pgm.load_template()
+    pgm.set_pad_envelope(buf, 0, attack=20, decay=90)
+    base = pgm.PADS_OFFSET
+    assert buf[base + pgm.ATTACK_OFFSET_IN_PAD] == 20
+    assert buf[base + pgm.DECAY_OFFSET_IN_PAD] == 90
+
+    pgm.set_pad_envelope(buf, 0, attack=-5, decay=200)
+    assert buf[base + pgm.ATTACK_OFFSET_IN_PAD] == 0
+    assert buf[base + pgm.DECAY_OFFSET_IN_PAD] == 127
+
+
+def test_set_pad_filter_byte_offsets_and_clamping():
+    buf = pgm.load_template()
+    pgm.set_pad_filter(buf, 0, pgm.FILTER_LOWPASS, freq=80, res=40)
+    base = pgm.PADS_OFFSET
+    assert buf[base + pgm.FILTER1_TYPE_OFFSET_IN_PAD] == pgm.FILTER_LOWPASS
+    assert buf[base + pgm.FILTER1_FREQ_OFFSET_IN_PAD] == 80
+    assert buf[base + pgm.FILTER1_RES_OFFSET_IN_PAD] == 40
+
+    pgm.set_pad_filter(buf, 0, pgm.FILTER_HIGHPASS, freq=-10, res=999)
+    assert buf[base + pgm.FILTER1_TYPE_OFFSET_IN_PAD] == pgm.FILTER_HIGHPASS
+    assert buf[base + pgm.FILTER1_FREQ_OFFSET_IN_PAD] == 0
+    assert buf[base + pgm.FILTER1_RES_OFFSET_IN_PAD] == 127
+
+
+def test_factory_template_drum_variation_baselines():
+    """
+    Sanity-checks that the hand-picked baseline constants in build.py
+    (DRUM_VAR_BASE_*) actually match the factory template's own defaults
+    at these offsets -- if the template ever changes, this should catch
+    the mismatch rather than silently humanizing against the wrong values.
+    """
+    buf = pgm.load_template()
+    base = pgm.PADS_OFFSET
+    assert buf[base + pgm.ATTACK_OFFSET_IN_PAD] == 0
+    assert buf[base + pgm.DECAY_OFFSET_IN_PAD] == 5
+    assert buf[base + pgm.FILTER1_TYPE_OFFSET_IN_PAD] == pgm.FILTER_OFF
+    assert buf[base + pgm.FILTER1_FREQ_OFFSET_IN_PAD] == 100
+    assert buf[base + pgm.FILTER1_RES_OFFSET_IN_PAD] == 0
+
+
 def test_write_program_round_trip(tmp_path):
     buf = pgm.load_template()
     out = tmp_path / "test.PGM"

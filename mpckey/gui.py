@@ -1,10 +1,12 @@
-"""Tkinter GUI entry point: a two-tab window (Key Mapper, Acapella Chopper)."""
+"""Tkinter GUI entry point: a tabbed window (Key Mapper, Acapella Chopper,
+Drum Variator)."""
 
 import tkinter as tk
 from tkinter import ttk
 
 from .dnd import HAVE_DND, TkinterDnD
 from .tab_chop import ChopTab
+from .tab_drum_variator import DrumVariatorTab
 from .tab_key_mapper import KeyMapperTab
 
 
@@ -18,8 +20,10 @@ class App:
 
         key_mapper_tab = KeyMapperTab(notebook)
         chop_tab = ChopTab(notebook)
+        drum_variator_tab = DrumVariatorTab(notebook)
         notebook.add(key_mapper_tab, text="Key Mapper")
         notebook.add(chop_tab, text="Acapella Chopper")
+        notebook.add(drum_variator_tab, text="Drum Variator")
 
         # Size the window to fit whichever tab needs more room (the Chopper
         # tab's waveform + pad grid is wider than the Key Mapper tab) rather
@@ -41,9 +45,11 @@ class App:
         root.update_idletasks()
         chrome_w, chrome_h = 40, 60
         content_width = max(key_mapper_tab.scroll.content.winfo_reqwidth(),
-                             chop_tab.scroll.content.winfo_reqwidth())
+                             chop_tab.scroll.content.winfo_reqwidth(),
+                             drum_variator_tab.scroll.content.winfo_reqwidth())
         content_height = max(key_mapper_tab.scroll.content.winfo_reqheight(),
-                              chop_tab.scroll.content.winfo_reqheight())
+                              chop_tab.scroll.content.winfo_reqheight(),
+                              drum_variator_tab.scroll.content.winfo_reqheight())
 
         screen_margin_w = 40
         screen_margin_h = 80  # room for the OS menu bar / dock / taskbar

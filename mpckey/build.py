@@ -1,6 +1,7 @@
 """Orchestrates turning one dropped sample + a key into a pad layout, then
 renders the pitched WAV files and writes the matching .PGM program."""
 
+import random
 from pathlib import Path
 
 from . import audio, pgm, theory, waveform
@@ -9,6 +10,27 @@ PLAY_MODE_ONE_SHOT = 0
 PLAY_MODE_NOTE_ON = 1
 FULL_VELOCITY = (0, 127)  # (range_lower, range_upper)
 CHOP_BASE_MIDI_NOTE = 36  # arbitrary ascending-chromatic base; chops have no "key"
+
+# Factory-template baselines for the drum-variation hardware fields below
+# (confirmed against mpckey/resources/default_template.pgm) -- an unchecked
+# "vary" option leaves a variation at exactly these, same as a pad this app
+# doesn't otherwise touch.
+DRUM_VAR_BASE_LEVEL = 100
+DRUM_VAR_BASE_ATTACK = 0
+DRUM_VAR_BASE_DECAY = 5
+DRUM_VAR_BASE_FILTER_FREQ = 100
+DRUM_VAR_BASE_FILTER_RES = 0
+
+# How far each "intensity" (0-100) can push a variation away from baseline.
+# Picked as reasonable, conservative starting points for a subtle
+# humanizing effect -- same unverified-scaling caveat as pgm.py's
+# ATTACK_OFFSET_IN_PAD: tune these by ear against real hardware.
+MAX_PITCH_CENTS = 50  # a half semitone at 100% intensity
+MAX_LEVEL_JITTER = 40
+MAX_ATTACK_JITTER = 30  # attack only ever increases from the instant baseline
+MAX_DECAY_JITTER = 40
+MAX_FILTER_FREQ_JITTER = 40
+MAX_FILTER_RES_JITTER = 30  # resonance only ever increases from the baseline 0
 
 
 def _unique_name(base, used_names, max_len=16):
@@ -296,6 +318,116 @@ def build_chord_program(sample_path, root_pc, mode, row_size, out_dir, program_n
         pgm.set_pad_output(buf, pad_idx, output)
         if progress:
             progress(pad_idx + 1, total)
+
+    pgm.rebuild_note_pad_table(buf)
+    pgm_path = out_dir / f"{program_name}.PGM"
+    pgm.write_program(buf, pgm_path)
+    return pgm_path
+
+
+def generate_drum_variations(count, vary_pitch=False, pitch_intensity=0,
+                              vary_volume=False, volume_intensity=0,
+                              vary_envelope=False, envelope_intensity=0,
+                              vary_filter=False, filter_intensity=0, rng=None):
+    """
+    Randomized per-pad parameter sets for "humanizing" repeated hits of one
+    drum sample across `count` pads -- small variations in pitch, level,
+    envelope (Attack/Decay), and filter (Type/Freq/Resonance), each
+    independently toggled and scaled by its own 0-100 intensity.
+
+    Deliberately separate from build_drum_variation_program: generate once,
+    then reuse the same list for both preview and the actual build, so
+    what gets auditioned is exactly what gets exported rather than a fresh
+    random draw at build time. Pass the same `rng` (e.g. random.Random(seed))
+    to reproduce a specific set of variations.
+
+    Returns a list of `count` dicts (semitone_shift, level, attack, decay,
+    filter_type, filter_freq, filter_res) ready to hand straight to
+    audio.render_pitched / pgm.set_sample_slot / set_pad_envelope /
+    set_pad_filter. An unchecked parameter stays at the factory baseline
+    for every variation.
+    """
+    rng = rng or random.Random()
+    variations = []
+    for _ in range(count):
+        semitone_shift = 0.0
+        if vary_pitch:
+            max_cents = pitch_intensity / 100 * MAX_PITCH_CENTS
+            semitone_shift = rng.uniform(-max_cents, max_cents) / 100
+
+        level = DRUM_VAR_BASE_LEVEL
+        if vary_volume:
+            max_jitter = volume_intensity / 100 * MAX_LEVEL_JITTER
+            level = max(1, min(127, round(DRUM_VAR_BASE_LEVEL + rng.uniform(-max_jitter, max_jitter))))
+
+        attack, decay = DRUM_VAR_BASE_ATTACK, DRUM_VAR_BASE_DECAY
+        if vary_envelope:
+            max_attack = envelope_intensity / 100 * MAX_ATTACK_JITTER
+            max_decay = envelope_intensity / 100 * MAX_DECAY_JITTER
+            attack = max(0, min(127, round(DRUM_VAR_BASE_ATTACK + rng.uniform(0, max_attack))))
+            decay = max(0, min(127, round(DRUM_VAR_BASE_DECAY + rng.uniform(-max_decay, max_decay))))
+
+        filter_type = pgm.FILTER_OFF
+        filter_freq, filter_res = DRUM_VAR_BASE_FILTER_FREQ, DRUM_VAR_BASE_FILTER_RES
+        if vary_filter:
+            filter_type = pgm.FILTER_LOWPASS
+            max_freq_jitter = filter_intensity / 100 * MAX_FILTER_FREQ_JITTER
+            max_res_jitter = filter_intensity / 100 * MAX_FILTER_RES_JITTER
+            filter_freq = max(0, min(127, round(
+                DRUM_VAR_BASE_FILTER_FREQ + rng.uniform(-max_freq_jitter, max_freq_jitter))))
+            filter_res = max(0, min(127, round(
+                DRUM_VAR_BASE_FILTER_RES + rng.uniform(0, max_res_jitter))))
+
+        variations.append({
+            "semitone_shift": semitone_shift,
+            "level": level,
+            "attack": attack,
+            "decay": decay,
+            "filter_type": filter_type,
+            "filter_freq": filter_freq,
+            "filter_res": filter_res,
+        })
+    return variations
+
+
+def build_drum_variation_program(sample_path, variations, out_dir, program_name, bank_idx=0,
+                                  progress=None, force_mono=False,
+                                  play_mode=PLAY_MODE_ONE_SHOT, output=pgm.OUTPUT_STEREO):
+    """
+    Renders `variations` (from generate_drum_variations) across pads
+    1..len(variations) of the given bank (0-3), each a slightly pitched/
+    leveled/enveloped/filtered take on the same dropped drum hit -- for
+    round-robin use (manually alternating pads, or via a sequencer) on
+    hardware like the MPC1000 that has no built-in round-robin engine of
+    its own. Each pad keeps its own pad-index as its MIDI note (see
+    reset_all_pad_notes), so every variation stays individually addressable.
+    """
+    if not 1 <= len(variations) <= 16:
+        raise ValueError("variations must assign between 1 and 16 pads (one bank)")
+
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    base_audio, _sr = audio.format_for_mpc(sample_path, force_mono=force_mono)
+
+    buf = pgm.load_template()
+    pgm.clear_all_pads(buf)
+    pgm.reset_all_pad_notes(buf)
+
+    used_names = set()
+    total = len(variations)
+    for i, var in enumerate(variations):
+        pad_idx = bank_idx * 16 + i
+        label = _program_sample_label(program_name, f"VAR{i + 1}")
+        name = _write_pitched_sample(base_audio, var["semitone_shift"], out_dir, label, used_names)
+        pgm.set_sample_slot(buf, pad_idx, 0, name, level=var["level"],
+                             range_lower=FULL_VELOCITY[0], range_upper=FULL_VELOCITY[1],
+                             play_mode=play_mode)
+        pgm.set_pad_envelope(buf, pad_idx, var["attack"], var["decay"])
+        pgm.set_pad_filter(buf, pad_idx, var["filter_type"], var["filter_freq"], var["filter_res"])
+        pgm.set_pad_output(buf, pad_idx, output)
+        if progress:
+            progress(i + 1, total)
 
     pgm.rebuild_note_pad_table(buf)
     pgm_path = out_dir / f"{program_name}.PGM"
