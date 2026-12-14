@@ -11,6 +11,7 @@ import tkinter as tk
 from . import audio, build, pgm, waveform
 from .dnd import DND_FILES, HAVE_DND
 from .playback import Player
+from .scrollable import ScrollableFrame
 from .tab_key_mapper import DEFAULT_OUTPUT_DIR, OUTPUT_VALUE_BY_KEY, build_output_picker
 
 CANVAS_WIDTH = 760  # visible width; the scrollable (zoomed) width can exceed this
@@ -53,7 +54,9 @@ class ChopTab(ttk.Frame):
 
     def _build_ui(self):
         pad = {"padx": 10, "pady": 6}
-        frame = ttk.Frame(self)
+        self.scroll = ScrollableFrame(self)
+        self.scroll.pack(fill="both", expand=True)
+        frame = ttk.Frame(self.scroll.content)
         frame.pack(fill="both", expand=True, **pad)
 
         row = 0

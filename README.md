@@ -65,11 +65,17 @@ via System Settings > Privacy & Security.
 - **Chord row (8 pads)** — pads 1-8 become all 7 diatonic triads plus the
   root chord again an octave up.
 - **Custom** — a different sample per bank (A-D), with manual control over
-  which pad gets which note. Drop a sample into each bank you want to use;
-  each pad is itself a dropdown of the current key/scale's notes (pick "–"
-  to clear it). Only pads you've explicitly assigned end up in the program;
-  picking a note on a pad in a bank with no sample dropped in yet warns
-  right away rather than silently failing at build time. "Auto-fill Bank"
+  which pad gets which note. Drop a sample into each bank you want to use,
+  then click a pad to select it (it highlights), and click an octave then
+  a note in the picker above the pad grid to assign it — either one alone
+  immediately (re)assigns and previews the pad, so you can click through
+  several notes in a row to audition them before moving to the next pad.
+  Click the selected pad again to deselect, or Clear Pad to unassign it.
+  Clicking an already-assigned pad jumps the picker to its current octave
+  and note, so re-editing it starts from where it already is. Only pads
+  you've explicitly assigned end up in the program; picking a note on a pad
+  in a bank with no sample dropped in yet warns right away rather than
+  silently failing at build time. "Auto-fill Bank"
   skips the 16 clicks entirely: drag its octave slider and hit Fill to
   assign that bank's pads ascending scale notes starting there (e.g.
   starting at octave 2 naturally spans roughly octaves 2 through 4 across
