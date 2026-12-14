@@ -372,6 +372,26 @@ def test_generate_drum_variations_checked_options_jitter_within_bounds():
     assert len({v["level"] for v in variations}) > 1
 
 
+def test_generate_drum_variations_pitch_never_lands_imperceptibly_near_zero():
+    """
+    Regression test: a plain symmetric uniform(-max, max) draw lands near
+    zero exactly as often as near the edges, so with only a handful of
+    pads it's easy for one or two to come out as an inaudible fraction of
+    a cent even at 100% intensity -- this is what a hardware test reported
+    as "pitch did not seem to work" (a couple of the 8 draws happened to
+    be only a few cents, imperceptible on a short drum hit, even though
+    the rest were clearly audible). Every draw must now keep at least
+    MIN_JITTER_FRACTION of the available range.
+    """
+    variations = build.generate_drum_variations(
+        50, vary_pitch=True, pitch_intensity=100, rng=random.Random(0))
+    max_cents = build.MAX_PITCH_CENTS
+    min_cents = build.MIN_JITTER_FRACTION * max_cents
+    for var in variations:
+        cents = abs(var["semitone_shift"] * 100)
+        assert min_cents - 1e-9 <= cents <= max_cents + 1e-9
+
+
 def test_generate_drum_variations_zero_intensity_is_still_at_baseline():
     variations = build.generate_drum_variations(
         4, vary_pitch=True, pitch_intensity=0, vary_volume=True, volume_intensity=0,

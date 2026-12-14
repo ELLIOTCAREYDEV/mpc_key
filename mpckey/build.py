@@ -32,6 +32,34 @@ MAX_DECAY_JITTER = 40
 MAX_FILTER_FREQ_JITTER = 40
 MAX_FILTER_RES_JITTER = 30  # resonance only ever increases from the baseline 0
 
+# A plain uniform(-max, max) draw lands near zero exactly as often as near
+# the edges -- with only a handful of variations (as few as 2), it's easy
+# for one or two to randomly come out close enough to baseline to sound
+# like "nothing changed" even with intensity cranked to 100%, especially
+# for a subtle property like pitch on a short, percussive drum hit. This
+# floor keeps every draw's magnitude clearly present (40-100% of the max
+# for the given intensity) while still randomizing direction and exact
+# amount above that floor.
+MIN_JITTER_FRACTION = 0.4
+
+
+def _signed_jitter(rng, max_magnitude):
+    """A random value whose magnitude is never below MIN_JITTER_FRACTION
+    of max_magnitude, with a random sign -- for a property that can push
+    either above or below its baseline (pitch, level, decay, filter freq)."""
+    if max_magnitude <= 0:
+        return 0.0
+    magnitude = rng.uniform(MIN_JITTER_FRACTION * max_magnitude, max_magnitude)
+    return magnitude if rng.random() < 0.5 else -magnitude
+
+
+def _one_sided_jitter(rng, max_magnitude):
+    """Like _signed_jitter, but only ever increases from baseline (attack,
+    filter resonance) -- no sign flip needed."""
+    if max_magnitude <= 0:
+        return 0.0
+    return rng.uniform(MIN_JITTER_FRACTION * max_magnitude, max_magnitude)
+
 
 def _unique_name(base, used_names, max_len=16):
     """
@@ -353,19 +381,19 @@ def generate_drum_variations(count, vary_pitch=False, pitch_intensity=0,
         semitone_shift = 0.0
         if vary_pitch:
             max_cents = pitch_intensity / 100 * MAX_PITCH_CENTS
-            semitone_shift = rng.uniform(-max_cents, max_cents) / 100
+            semitone_shift = _signed_jitter(rng, max_cents) / 100
 
         level = DRUM_VAR_BASE_LEVEL
         if vary_volume:
             max_jitter = volume_intensity / 100 * MAX_LEVEL_JITTER
-            level = max(1, min(127, round(DRUM_VAR_BASE_LEVEL + rng.uniform(-max_jitter, max_jitter))))
+            level = max(1, min(127, round(DRUM_VAR_BASE_LEVEL + _signed_jitter(rng, max_jitter))))
 
         attack, decay = DRUM_VAR_BASE_ATTACK, DRUM_VAR_BASE_DECAY
         if vary_envelope:
             max_attack = envelope_intensity / 100 * MAX_ATTACK_JITTER
             max_decay = envelope_intensity / 100 * MAX_DECAY_JITTER
-            attack = max(0, min(127, round(DRUM_VAR_BASE_ATTACK + rng.uniform(0, max_attack))))
-            decay = max(0, min(127, round(DRUM_VAR_BASE_DECAY + rng.uniform(-max_decay, max_decay))))
+            attack = max(0, min(127, round(DRUM_VAR_BASE_ATTACK + _one_sided_jitter(rng, max_attack))))
+            decay = max(0, min(127, round(DRUM_VAR_BASE_DECAY + _signed_jitter(rng, max_decay))))
 
         filter_type = pgm.FILTER_OFF
         filter_freq, filter_res = DRUM_VAR_BASE_FILTER_FREQ, DRUM_VAR_BASE_FILTER_RES
@@ -374,9 +402,9 @@ def generate_drum_variations(count, vary_pitch=False, pitch_intensity=0,
             max_freq_jitter = filter_intensity / 100 * MAX_FILTER_FREQ_JITTER
             max_res_jitter = filter_intensity / 100 * MAX_FILTER_RES_JITTER
             filter_freq = max(0, min(127, round(
-                DRUM_VAR_BASE_FILTER_FREQ + rng.uniform(-max_freq_jitter, max_freq_jitter))))
+                DRUM_VAR_BASE_FILTER_FREQ + _signed_jitter(rng, max_freq_jitter))))
             filter_res = max(0, min(127, round(
-                DRUM_VAR_BASE_FILTER_RES + rng.uniform(0, max_res_jitter))))
+                DRUM_VAR_BASE_FILTER_RES + _one_sided_jitter(rng, max_res_jitter))))
 
         variations.append({
             "semitone_shift": semitone_shift,
