@@ -190,6 +190,50 @@ def build_midi_map_program(root_pc, mode, out_dir, program_name,
     return pgm_path
 
 
+def build_midi_chord_map_program(root_pc, mode, row_size, out_dir, program_name,
+                                  sample_root_midi=None, progress=None):
+    """
+    No sample, no audio -- like build_midi_map_program, but for triggering
+    whole chords rather than single notes. A pad can only ever send one
+    MIDI note per hit (there's no mechanism, unlike the sample-based Chord
+    row modes' 4 layered sample slots, for a single pad to fire more than
+    one note at once), so instead each chord's notes (root/third/fifth/
+    octave-root) are spread across one row of 4 adjacent pads -- press all
+    4 together, like playing a chord on a piano, to send the whole chord
+    to an external synth over MIDI out. `row_size` (4 or 8) picks the same
+    diatonic chord set as the sample-based Chord row modes, each chord
+    getting its own row of 4 pads (16 or 32 pads used in total).
+
+    `sample_root_midi` repurposes "sample's root note" as the center pitch
+    the chords are built around, same as build_midi_map_program.
+    """
+    if row_size not in (4, 8):
+        raise ValueError("row_size must be 4 or 8")
+
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    ref_midi = sample_root_midi or theory.nearest_root_midi(root_pc)
+    degrees = theory.ROW4_DEGREES if row_size == 4 else theory.ROW8_DEGREES
+
+    buf = pgm.load_template()
+    pgm.clear_all_pads(buf)
+    pgm.reset_all_pad_notes(buf)
+
+    total = len(degrees)
+    for chord_idx, degree in enumerate(degrees):
+        chord_notes = theory.chord_notes(ref_midi, root_pc, mode, degree)
+        for slot_idx, note in enumerate(chord_notes):
+            pgm.set_pad_midi_note(buf, chord_idx * 4 + slot_idx, note)
+        if progress:
+            progress(chord_idx + 1, total)
+
+    pgm.rebuild_note_pad_table(buf)
+    pgm_path = out_dir / f"{program_name}.PGM"
+    pgm.write_program(buf, pgm_path)
+    return pgm_path
+
+
 def build_custom_program(bank_samples, pad_notes, root_pc, out_dir, program_name,
                           progress=None, force_mono=False,
                           play_mode=PLAY_MODE_ONE_SHOT, output=pgm.OUTPUT_STEREO,

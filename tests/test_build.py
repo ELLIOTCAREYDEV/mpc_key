@@ -106,6 +106,50 @@ def test_build_midi_map_program_has_no_samples_and_unique_notes(tmp_path):
         assert data[reverse_offset + note] == pad_idx
 
 
+def test_build_midi_chord_map_program_spreads_each_chord_across_a_row(tmp_path):
+    out_dir = tmp_path / "midi_chord_map_out"
+    root_pc = theory.note_name_to_pc("C")
+
+    pgm_path = build.build_midi_chord_map_program(root_pc, "major", 4, out_dir, "MIDICHORD")
+
+    assert pgm_path.stat().st_size == pgm.TOTAL_SIZE
+    assert len(list(out_dir.glob("*.WAV"))) == 0  # no audio in this mode either
+
+    data = pgm_path.read_bytes()
+    ref_midi = theory.nearest_root_midi(root_pc)
+    for chord_idx, degree in enumerate(theory.ROW4_DEGREES):
+        expected = theory.chord_notes(ref_midi, root_pc, "major", degree)
+        for slot_idx, expected_note in enumerate(expected):
+            pad_idx = chord_idx * 4 + slot_idx
+            assert _sample_name(data, pad_idx) == ""  # pure MIDI trigger, no sample
+            assert data[pgm.MIDI_SECTION_OFFSET + pad_idx] == expected_note
+
+    # Pads past the 4 chords x 4 pads used are untouched (own pad-index baseline).
+    assert data[pgm.MIDI_SECTION_OFFSET + 16] == 16
+
+
+def test_build_midi_chord_map_program_row8_uses_32_pads(tmp_path):
+    out_dir = tmp_path / "midi_chord_map_row8_out"
+    pgm_path = build.build_midi_chord_map_program(
+        theory.note_name_to_pc("A"), "minor", 8, out_dir, "MIDICHORD8")
+    data = pgm_path.read_bytes()
+    # Every pad across all 8 chords (32 pads) got a real chord-tone note,
+    # not left at the reset_all_pad_notes baseline of its own index --
+    # chord tones can coincidentally equal a pad's own index, so check the
+    # whole set matches theory's own computation instead of a single pad.
+    ref_midi = theory.nearest_root_midi(theory.note_name_to_pc("A"))
+    for chord_idx, degree in enumerate(theory.ROW8_DEGREES):
+        expected = theory.chord_notes(ref_midi, theory.note_name_to_pc("A"), "minor", degree)
+        for slot_idx, expected_note in enumerate(expected):
+            pad_idx = chord_idx * 4 + slot_idx
+            assert data[pgm.MIDI_SECTION_OFFSET + pad_idx] == expected_note
+
+
+def test_build_midi_chord_map_program_rejects_bad_row_size(tmp_path):
+    with pytest.raises(ValueError):
+        build.build_midi_chord_map_program(0, "major", 5, tmp_path, "BAD")
+
+
 def test_build_chord_program_fills_row8(tmp_path):
     sample = tmp_path / "tone.wav"
     _write_tone(sample)

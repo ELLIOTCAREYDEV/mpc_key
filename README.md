@@ -105,21 +105,32 @@ via System Settings > Privacy & Security.
   ever mapped. The output folder has just the `.PGM`, no `.WAV` files.
   "Sample's root note" still applies here too, repurposed as which note
   the 64-pad window is centered on rather than a sample's pitch.
+- **MIDI Chord Map** — the chord equivalent of MIDI Note Map: also no
+  sample, but instead of one scale note per pad, each diatonic chord's
+  4 notes (root/third/fifth/octave-root) are spread across one row of 4
+  adjacent pads. A single pad can only ever send one MIDI note per hit —
+  unlike the sample-based Chord row modes, which layer 4 pitched samples
+  on one pad, there's no equivalent trick for pure MIDI-out — so press a
+  whole row together, like playing a chord on a piano, to send the chord
+  to an external synth. 4 pads/chord picks the same I-IV-V-vi or all-7-
+  diatonic-plus-octave chord sets as the sample-based Chord row modes
+  (16 or 32 pads used in total).
 
 By default the sample's own root pitch is assumed to match the key (at the
 octave nearest middle C) — override it under "Sample's root note" if your
 stab was recorded at a different pitch (Custom mode excepted, per above).
 
-**Pad preview** (Scale/Chord/MIDI Note Map) shows a read-only 64-pad grid —
-click any active pad to hear exactly what it would sound like without
-running a full Build first: a single pitched hit in Scale mode, or all 4
-chord layers mixed together in Chord mode. Grayed-out pads aren't part of
-that mode's layout (e.g. only the first 4 or 8 in Chord mode); the whole
-grid stays disabled until a sample is loaded, except in MIDI Note Map,
-where there's never any audio to preview. Custom mode keeps its own
-editable grid instead — picking a note there plays it immediately, and
-clicking an already-assigned pad again re-plays its current note without
-changing it.
+**Pad preview** (Scale/Chord/MIDI Note Map/MIDI Chord Map) shows a read-only
+64-pad grid — click any active pad to hear exactly what it would sound like
+without running a full Build first: a single pitched hit in Scale mode, or
+all 4 chord layers mixed together in Chord mode. Grayed-out pads aren't
+part of that mode's layout (e.g. only the first 4 or 8 in Chord mode); the
+whole grid stays disabled until a sample is loaded, except in the two MIDI
+modes, where there's never any audio to preview — MIDI Chord Map still
+labels each of a chord's 4 pads with its own note, just grayed out. Custom
+mode keeps its own editable grid instead — picking a note there plays it
+immediately, and clicking an already-assigned pad again re-plays its
+current note without changing it.
 
 Both tabs let you set each pad's **Output** routing: the main Stereo bus,
 a pair (1-2 or 3-4), or one individual mono output (Channel 1-4) — the
