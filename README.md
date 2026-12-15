@@ -1,10 +1,14 @@
 # MPC1000 Key Mapper
 
-Two tools in one window for building Akai MPC1000 programs: drop in one
+Four tools in one window for building Akai MPC1000 programs: drop in one
 sample, pick a key, and get back a folder with pitched `.WAV` samples plus a
-`.PGM` program (**Key Mapper** tab) — or drop in a longer acapella, chop it
-up on a waveform view, and assign the chops to pads (**Acapella Chopper**
-tab). Both produce a folder ready to load straight onto an MPC1000.
+`.PGM` program (**Key Mapper** tab); drop in a longer acapella, chop it up on
+a waveform view, and assign the chops to pads (**Acapella Chopper** tab);
+drop in one drum hit and spread slightly randomized takes across a bank's
+pads for round-robin realism (**Drum Variator** tab); or drag in a whole
+kit's worth of samples at once and have them auto-grouped by instrument
+onto banks (**Drum Kit Builder** tab). All four produce a folder ready to
+load straight onto an MPC1000.
 
 ## Setup
 
@@ -174,6 +178,59 @@ autocorrelation tends to make on anything without a drum track's sharp,
 regular transients. Still just a starting point, not a guarantee — a
 cappellas have no steady pulse to lock onto, so always sanity-check the
 number before stretching.
+
+## Drum Variator
+
+Drop in one drum hit, check off which of **Pitch**, **Volume**, **Envelope**
+(Attack/Decay), and **Filter** to randomize and how far (each has its own
+0-100 Intensity slider), pick how many variations (2/4/6/8) and which bank,
+then **Generate Variations**. Click a pad to preview it, or Generate
+Variations again for a different random draw — nothing is exported until
+Build. This is the classic drum-machine "humanizing" trick: hitting a
+slightly different take each repeat instead of the exact same sample every
+time, for hardware like the MPC1000 that has no built-in round-robin engine
+of its own — program a beat alternating between the bank's pads (by hand,
+or via MIDI) rather than hitting the same pad every time.
+
+Pitch and Volume are real audio/PGM properties the preview can actually
+demonstrate: pitch is baked into the rendered WAV (same resampling approach
+as every other mode here), and volume uses the pad's own `level` byte,
+already a normal, hardware-confirmed part of this format. **Envelope and
+Filter are different** — they write directly to the MPC1000's own per-pad
+hardware envelope (Attack/Decay) and Filter 1 (Type/Freq/Resonance) bytes,
+which is *not* baked into the audio, so there's nothing for the in-app
+preview to play for those. The byte offsets come from the documented PGM
+spec and line up with this app's own independently hardware-confirmed
+Output byte, but the exact 0-127-to-perceived-effect scaling (e.g. whether
+a higher Filter Freq is brighter or darker) has not itself been verified on
+real hardware the way velocity-range and Output were earlier — treat any
+audible effect as a starting point to dial in by ear, not a guaranteed-
+correct mapping.
+
+## Drum Kit Builder
+
+Drag in your whole kit's worth of samples at once (or click to browse and
+multi-select) — they're automatically grouped by instrument family from
+their filename (kick, snare, hihat, tom, cymbal, percussion, or a catch-all
+"other") and packed into banks, largest groups first, so a kit's kicks all
+land in one bank, its snares in another, and so on, rather than scattering
+by drop order. Open and closed hihats are deliberately treated as the same
+family — 8 closed-hat + 8 open-hat samples become one 16-sample "hihat"
+group in one bank, not two separate 8-sample groups. If there are more than
+4 distinct families, the smaller ones merge together into whatever banks
+have room left; a single family bigger than 16 samples gets capped, with
+the excess reported as not fitting. Drag in more samples any time to add to
+the kit (re-grouping everything from scratch), or Clear Kit to start over.
+
+**Play mode**, **Output**, and **Convert to mono** can each be set per bank
+(the default for every pad in it) or per individual pad — click an assigned
+pad to select it, then "Override this pad's settings" to give just that one
+pad its own values regardless of what the bank default is or later becomes;
+an overridden pad shows a small `*` under its name. Every sample (whatever
+its original sample rate, bit depth, or channel count) is run through the
+same formatting this app uses everywhere else, so an arbitrarily-sourced
+kit still comes out MPC1000-ready. No pitch-shifting and no musical key
+here either — each sample plays at its own natural pitch, like a chop.
 
 ## Notes
 

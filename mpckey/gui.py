@@ -1,11 +1,21 @@
-"""Tkinter GUI entry point: a two-tab window (Key Mapper, Acapella Chopper)."""
+"""Tkinter GUI entry point: a tabbed window (Key Mapper, Acapella Chopper,
+Drum Variator, Drum Kit Builder)."""
 
 import tkinter as tk
 from tkinter import ttk
 
 from .dnd import HAVE_DND, TkinterDnD
 from .tab_chop import ChopTab
+from .tab_drum_kit import DrumKitTab
+from .tab_drum_variator import DrumVariatorTab
 from .tab_key_mapper import KeyMapperTab
+
+TABS = [
+    (KeyMapperTab, "Key Mapper"),
+    (ChopTab, "Acapella Chopper"),
+    (DrumVariatorTab, "Drum Variator"),
+    (DrumKitTab, "Drum Kit Builder"),
+]
 
 
 class App:
@@ -16,10 +26,11 @@ class App:
         notebook = ttk.Notebook(root)
         notebook.pack(fill="both", expand=True)
 
-        key_mapper_tab = KeyMapperTab(notebook)
-        chop_tab = ChopTab(notebook)
-        notebook.add(key_mapper_tab, text="Key Mapper")
-        notebook.add(chop_tab, text="Acapella Chopper")
+        tabs = []
+        for tab_class, label in TABS:
+            tab = tab_class(notebook)
+            notebook.add(tab, text=label)
+            tabs.append(tab)
 
         # Size the window to fit whichever tab needs more room (the Chopper
         # tab's waveform + pad grid is wider than the Key Mapper tab) rather
@@ -40,10 +51,8 @@ class App:
         # each tab's own scrollbar both absorb any difference either way.
         root.update_idletasks()
         chrome_w, chrome_h = 40, 60
-        content_width = max(key_mapper_tab.scroll.content.winfo_reqwidth(),
-                             chop_tab.scroll.content.winfo_reqwidth())
-        content_height = max(key_mapper_tab.scroll.content.winfo_reqheight(),
-                              chop_tab.scroll.content.winfo_reqheight())
+        content_width = max(tab.scroll.content.winfo_reqwidth() for tab in tabs)
+        content_height = max(tab.scroll.content.winfo_reqheight() for tab in tabs)
 
         screen_margin_w = 40
         screen_margin_h = 80  # room for the OS menu bar / dock / taskbar

@@ -60,6 +60,27 @@ OUTPUT_CHANNEL_2 = 4
 OUTPUT_CHANNEL_3 = 5
 OUTPUT_CHANNEL_4 = 6
 
+# Volume envelope (Attack/Decay) and Filter 1 (Type/Freq/Resonance), within
+# the same 68-byte pad-specific section as Output above. Offsets come from
+# the mybunnyhug.org PGM spec, cross-checked against the factory template:
+# its Output byte landed exactly where this codebase had already hardware-
+# confirmed it (byte 49), which is good evidence the rest of this table's
+# offsets are right too -- but unlike Output/velocity-range, the *scaling*
+# of these values (e.g. whether a higher Filter Freq byte is brighter or
+# darker, or the real attack/decay time curve) has NOT been hardware-
+# verified by this codebase. Treat any effect as a starting point to dial
+# in by ear on real hardware, not a guaranteed-correct mapping.
+ATTACK_OFFSET_IN_PAD = PAD_SPECIFIC_OFFSET + 6
+DECAY_OFFSET_IN_PAD = PAD_SPECIFIC_OFFSET + 7
+FILTER1_TYPE_OFFSET_IN_PAD = PAD_SPECIFIC_OFFSET + 17
+FILTER1_FREQ_OFFSET_IN_PAD = PAD_SPECIFIC_OFFSET + 18
+FILTER1_RES_OFFSET_IN_PAD = PAD_SPECIFIC_OFFSET + 19
+
+FILTER_OFF = 0
+FILTER_LOWPASS = 1
+FILTER_BANDPASS = 2
+FILTER_HIGHPASS = 3
+
 VALID_NAME_CHARS = set(
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890"
     "!#$%&'()-@_{} "
@@ -126,6 +147,23 @@ def reset_all_pad_notes(buf):
 def set_pad_output(buf, pad_idx, output):
     offset = PADS_OFFSET + pad_idx * PAD_SIZE + OUTPUT_OFFSET_IN_PAD
     buf[offset] = output
+
+
+def set_pad_envelope(buf, pad_idx, attack, decay):
+    """Pad volume envelope (Attack/Decay, 0-127 each) -- see the caveat
+    above ATTACK_OFFSET_IN_PAD about unverified value scaling."""
+    base = PADS_OFFSET + pad_idx * PAD_SIZE
+    buf[base + ATTACK_OFFSET_IN_PAD] = max(0, min(127, attack))
+    buf[base + DECAY_OFFSET_IN_PAD] = max(0, min(127, decay))
+
+
+def set_pad_filter(buf, pad_idx, filter_type, freq, res):
+    """Pad Filter 1 (Type/Freq/Resonance, freq and res 0-127) -- see the
+    caveat above ATTACK_OFFSET_IN_PAD about unverified value scaling."""
+    base = PADS_OFFSET + pad_idx * PAD_SIZE
+    buf[base + FILTER1_TYPE_OFFSET_IN_PAD] = filter_type
+    buf[base + FILTER1_FREQ_OFFSET_IN_PAD] = max(0, min(127, freq))
+    buf[base + FILTER1_RES_OFFSET_IN_PAD] = max(0, min(127, res))
 
 
 def rebuild_note_pad_table(buf):
