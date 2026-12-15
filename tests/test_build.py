@@ -18,6 +18,11 @@ def _range_bytes(data, pad_idx, slot_idx=0):
     return data[off + 18], data[off + 19]
 
 
+def _level_byte(data, pad_idx, slot_idx=0):
+    off = pgm.PADS_OFFSET + pad_idx * pgm.PAD_SIZE + slot_idx * pgm.SAMPLE_SIZE
+    return data[off + 17]
+
+
 def test_build_scale_program_fills_64_pads(tmp_path):
     sample = tmp_path / "tone.wav"
     _write_tone(sample)
@@ -29,6 +34,51 @@ def test_build_scale_program_fills_64_pads(tmp_path):
     assert pgm_path.stat().st_size == pgm.TOTAL_SIZE
     assert len(list(out_dir.glob("*.WAV"))) == 64
     assert _range_bytes(pgm_path.read_bytes(), 0) == (0, 127)
+
+
+def test_build_scale_program_defaults_to_level_70_and_is_manually_settable(tmp_path):
+    sample = tmp_path / "tone.wav"
+    _write_tone(sample)
+
+    default_path = build.build_scale_program(str(sample), theory.note_name_to_pc("C"), "major",
+                                              tmp_path / "scale_default", "DEFAULTLVL")
+    assert build.DEFAULT_LEVEL == 70
+    assert _level_byte(default_path.read_bytes(), 0) == 70
+
+    manual_path = build.build_scale_program(str(sample), theory.note_name_to_pc("C"), "major",
+                                             tmp_path / "scale_manual", "MANUALLVL", level=45)
+    assert _level_byte(manual_path.read_bytes(), 0) == 45
+
+
+def test_build_custom_program_level_is_settable(tmp_path):
+    sample = tmp_path / "tone.wav"
+    _write_tone(sample)
+    out_dir = tmp_path / "custom_level_out"
+
+    pgm_path = build.build_custom_program(
+        [str(sample), None, None, None], {0: 60}, theory.note_name_to_pc("C"),
+        out_dir, "CUSTOMLVL", level=55)
+    assert _level_byte(pgm_path.read_bytes(), 0) == 55
+
+
+def test_build_chop_program_level_is_settable(tmp_path):
+    sr = 44100
+    tone = 0.3 * np.sin(np.linspace(0, 20, int(0.1 * sr)))
+    data = np.concatenate([np.zeros(int(0.05 * sr)), tone, np.zeros(int(0.05 * sr))])
+    out_dir = tmp_path / "chop_level_out"
+
+    pgm_path, _dropped = build.build_chop_program(data, [0.5], out_dir, "CHOPLVL", level=90)
+    assert _level_byte(pgm_path.read_bytes(), 0) == 90
+
+
+def test_build_chord_program_level_is_settable(tmp_path):
+    sample = tmp_path / "tone.wav"
+    _write_tone(sample)
+    out_dir = tmp_path / "chord_level_out"
+
+    pgm_path = build.build_chord_program(str(sample), theory.note_name_to_pc("A"), "minor", 4,
+                                          out_dir, "CHORDLVL", level=60)
+    assert _level_byte(pgm_path.read_bytes(), 0) == 60
 
 
 def test_build_midi_map_program_has_no_samples_and_unique_notes(tmp_path):
@@ -407,6 +457,20 @@ def test_generate_drum_variations_same_rng_seed_is_reproducible():
     assert a == b
 
 
+def test_generate_drum_variations_base_level_is_settable_and_jitter_centers_on_it():
+    # Volume unchecked -- every pad should land exactly on the chosen base.
+    variations = build.generate_drum_variations(4, base_level=40)
+    assert all(var["level"] == 40 for var in variations)
+
+    # Volume checked -- jitter should center on the chosen base, not the
+    # module's own default constant.
+    varied = build.generate_drum_variations(
+        30, vary_volume=True, volume_intensity=100, base_level=40, rng=random.Random(0))
+    levels = [v["level"] for v in varied]
+    assert all(1 <= lvl <= 127 for lvl in levels)
+    assert abs(sum(levels) / len(levels) - 40) < 10  # centered near 40, not near 70 or 100
+
+
 def test_build_drum_variation_program_assigns_pads_in_chosen_bank(tmp_path):
     sample = tmp_path / "kick.wav"
     _write_tone(sample)
@@ -494,6 +558,23 @@ def test_build_drum_kit_program_writes_each_pad_its_own_sample(tmp_path):
     assert data[off16 + 22] == build.PLAY_MODE_NOTE_ON
     assert data[pgm.PADS_OFFSET + pgm.OUTPUT_OFFSET_IN_PAD] == pgm.OUTPUT_STEREO
     assert data[off16 + pgm.OUTPUT_OFFSET_IN_PAD] == pgm.OUTPUT_CHANNEL_1
+
+
+def test_build_drum_kit_program_level_defaults_and_is_overridable_per_pad(tmp_path):
+    kick = tmp_path / "kick.wav"
+    snare = tmp_path / "snare.wav"
+    _write_tone(kick, freq=100.0)
+    _write_tone(snare, freq=400.0)
+    out_dir = tmp_path / "drumkit_level_out"
+
+    pad_settings = {
+        0: {"sample_path": str(kick)},  # no "level" key -> falls back to DEFAULT_LEVEL
+        16: {"sample_path": str(snare), "level": 110},
+    }
+    pgm_path = build.build_drum_kit_program(pad_settings, out_dir, "KITLVL")
+    data = pgm_path.read_bytes()
+    assert _level_byte(data, 0) == build.DEFAULT_LEVEL == 70
+    assert _level_byte(data, 16) == 110
 
     # Mono setting actually applied to the written audio.
     mono_wav = next(w for w in out_dir.glob("*.WAV") if "SNARE" in w.stem)

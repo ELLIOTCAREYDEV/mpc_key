@@ -84,6 +84,7 @@ class KeyMapperTab(ttk.Frame):
         self.force_mono = tk.BooleanVar(value=False)
         self.play_mode = tk.StringVar(value="one_shot")
         self.output_routing = tk.StringVar(value="stereo")
+        self.level = tk.IntVar(value=build.DEFAULT_LEVEL)
         self.manual_root_note = tk.StringVar(value="C3")
         self.program_name = tk.StringVar(value="CMAJ_SC")
         self.output_dir = tk.StringVar(value=str(DEFAULT_OUTPUT_DIR))
@@ -180,6 +181,16 @@ class KeyMapperTab(ttk.Frame):
 
         self.output_picker_section = build_output_picker(frame, self.output_routing)
         self.output_picker_section.grid(row=row, column=0, columnspan=2, sticky="w")
+        row += 1
+
+        self.level_section = ttk.Frame(frame)
+        self.level_section.grid(row=row, column=0, columnspan=2, sticky="w")
+        ttk.Label(self.level_section, text="Level:").pack(side="left")
+        ttk.Scale(self.level_section, from_=0, to=127, orient="horizontal", length=160,
+                  variable=self.level, command=self._on_level_slider_changed).pack(
+            side="left", padx=(8, 4))
+        self.level_value_label = ttk.Label(self.level_section, text=str(self.level.get()), width=3)
+        self.level_value_label.pack(side="left")
         row += 1
 
         ttk.Separator(frame).grid(row=row, column=0, columnspan=2, sticky="ew", pady=8)
@@ -433,7 +444,7 @@ class KeyMapperTab(ttk.Frame):
         else:
             return  # MIDI Note Map has no sample to preview
 
-        self.preview_player.play(preview, sr)
+        self.preview_player.play(preview * (self.level.get() / 100), sr)
 
     def _update_mode_visibility(self):
         export_mode = self.export_mode.get()
@@ -461,15 +472,17 @@ class KeyMapperTab(ttk.Frame):
         else:
             self.root_note_section.grid()
 
-        # Mono/play-mode/output only matter when real local audio is involved.
+        # Mono/play-mode/output/level only matter when real local audio is involved.
         if is_midi_map:
             self.mono_section.grid_remove()
             self.play_mode_section.grid_remove()
             self.output_picker_section.grid_remove()
+            self.level_section.grid_remove()
         else:
             self.mono_section.grid()
             self.play_mode_section.grid()
             self.output_picker_section.grid()
+            self.level_section.grid()
 
     # -- Event handlers --------------------------------------------------
 
@@ -670,7 +683,7 @@ class KeyMapperTab(ttk.Frame):
         root_pc = theory.note_name_to_pc(self.key_root.get())
         ref_midi = theory.nearest_root_midi(root_pc)
         preview = audio.render_pitched(base_audio, note - ref_midi)
-        self.preview_player.play(preview, sr)
+        self.preview_player.play(preview * (self.level.get() / 100), sr)
 
     def _on_copy_bank_notes(self):
         from_idx = ord(self.copy_from_bank.get()) - ord("A")
@@ -694,6 +707,10 @@ class KeyMapperTab(ttk.Frame):
 
     def _on_autofill_slider_changed(self, value_str):
         self.autofill_octave_label.config(text=str(round(float(value_str))))
+
+    def _on_level_slider_changed(self, value_str):
+        self.level.set(round(float(value_str)))
+        self.level_value_label.config(text=str(self.level.get()))
 
     def _on_autofill_bank(self):
         bank_idx = ord(self.autofill_bank.get()) - ord("A")
@@ -769,6 +786,7 @@ class KeyMapperTab(ttk.Frame):
         play_mode = (build.PLAY_MODE_ONE_SHOT if self.play_mode.get() == "one_shot"
                      else build.PLAY_MODE_NOTE_ON)
         output = OUTPUT_VALUE_BY_KEY[self.output_routing.get()]
+        level = self.level.get()
 
         self.build_button.config(state="disabled")
         self.open_folder_button.config(state="disabled")
@@ -778,13 +796,13 @@ class KeyMapperTab(ttk.Frame):
         thread = threading.Thread(
             target=self._run_build,
             args=(export_mode, sample, root_pc, mode, output_dir, program_name, sample_root_midi,
-                  force_mono, play_mode, output),
+                  force_mono, play_mode, output, level),
             daemon=True,
         )
         thread.start()
 
     def _run_build(self, export_mode, sample, root_pc, mode, output_dir, program_name,
-                    sample_root_midi, force_mono, play_mode, output):
+                    sample_root_midi, force_mono, play_mode, output, level):
         def progress(done, total):
             self.after(0, lambda: self.progress.config(value=100 * done / total))
 
@@ -792,12 +810,12 @@ class KeyMapperTab(ttk.Frame):
             if export_mode == "scale":
                 pgm_path = build.build_scale_program(
                     sample, root_pc, mode, output_dir, program_name, sample_root_midi, progress,
-                    force_mono, play_mode, output)
+                    force_mono, play_mode, output, level)
             else:
                 row_size = 4 if export_mode == "chord4" else 8
                 pgm_path = build.build_chord_program(
                     sample, root_pc, mode, row_size, output_dir, program_name, sample_root_midi,
-                    progress, force_mono, play_mode, output)
+                    progress, force_mono, play_mode, output, level)
         except Exception as exc:
             self.after(0, lambda: self._on_build_error(exc))
             return
@@ -829,6 +847,7 @@ class KeyMapperTab(ttk.Frame):
         play_mode = (build.PLAY_MODE_ONE_SHOT if self.play_mode.get() == "one_shot"
                      else build.PLAY_MODE_NOTE_ON)
         output = OUTPUT_VALUE_BY_KEY[self.output_routing.get()]
+        level = self.level.get()
         pad_notes = dict(self.pad_notes)
 
         self.build_button.config(state="disabled")
@@ -838,20 +857,21 @@ class KeyMapperTab(ttk.Frame):
 
         thread = threading.Thread(
             target=self._run_build_custom,
-            args=(bank_paths, pad_notes, root_pc, output_dir, program_name, force_mono, play_mode, output),
+            args=(bank_paths, pad_notes, root_pc, output_dir, program_name, force_mono, play_mode,
+                  output, level),
             daemon=True,
         )
         thread.start()
 
     def _run_build_custom(self, bank_paths, pad_notes, root_pc, output_dir, program_name,
-                           force_mono, play_mode, output):
+                           force_mono, play_mode, output, level):
         def progress(done, total):
             self.after(0, lambda: self.progress.config(value=100 * done / total))
 
         try:
             pgm_path = build.build_custom_program(
                 bank_paths, pad_notes, root_pc, output_dir, program_name, progress,
-                force_mono, play_mode, output)
+                force_mono, play_mode, output, level)
         except Exception as exc:
             self.after(0, lambda: self._on_build_error(exc))
             return

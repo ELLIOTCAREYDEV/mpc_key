@@ -10,12 +10,13 @@ PLAY_MODE_ONE_SHOT = 0
 PLAY_MODE_NOTE_ON = 1
 FULL_VELOCITY = (0, 127)  # (range_lower, range_upper)
 CHOP_BASE_MIDI_NOTE = 36  # arbitrary ascending-chromatic base; chops have no "key"
+DEFAULT_LEVEL = 70  # a sample slot's "level" (gain) byte, 0-127; 100 is unity/full
 
 # Factory-template baselines for the drum-variation hardware fields below
 # (confirmed against mpckey/resources/default_template.pgm) -- an unchecked
 # "vary" option leaves a variation at exactly these, same as a pad this app
 # doesn't otherwise touch.
-DRUM_VAR_BASE_LEVEL = 100
+DRUM_VAR_BASE_LEVEL = DEFAULT_LEVEL
 DRUM_VAR_BASE_ATTACK = 0
 DRUM_VAR_BASE_DECAY = 5
 DRUM_VAR_BASE_FILTER_FREQ = 100
@@ -116,7 +117,8 @@ def _write_pitched_sample(base_audio, semitone_shift, out_dir, label, used_names
 
 def build_scale_program(sample_path, root_pc, mode, out_dir, program_name,
                          sample_root_midi=None, progress=None, force_mono=False,
-                         play_mode=PLAY_MODE_ONE_SHOT, output=pgm.OUTPUT_STEREO):
+                         play_mode=PLAY_MODE_ONE_SHOT, output=pgm.OUTPUT_STEREO,
+                         level=DEFAULT_LEVEL):
     """
     Fill all 64 pads with the dragged-in sample, pitched to every scale note
     of `mode` (major/minor) rooted at `root_pc`, spread across every octave
@@ -138,7 +140,7 @@ def build_scale_program(sample_path, root_pc, mode, out_dir, program_name,
     for pad_idx, note in enumerate(notes):
         label = _program_sample_label(program_name, theory.midi_to_name(note))
         name = _write_pitched_sample(base_audio, note - ref_midi, out_dir, label, used_names)
-        pgm.set_sample_slot(buf, pad_idx, 0, name, level=100,
+        pgm.set_sample_slot(buf, pad_idx, 0, name, level=level,
                              range_lower=FULL_VELOCITY[0], range_upper=FULL_VELOCITY[1],
                              play_mode=play_mode)
         pgm.set_pad_midi_note(buf, pad_idx, note)
@@ -190,7 +192,8 @@ def build_midi_map_program(root_pc, mode, out_dir, program_name,
 
 def build_custom_program(bank_samples, pad_notes, root_pc, out_dir, program_name,
                           progress=None, force_mono=False,
-                          play_mode=PLAY_MODE_ONE_SHOT, output=pgm.OUTPUT_STEREO):
+                          play_mode=PLAY_MODE_ONE_SHOT, output=pgm.OUTPUT_STEREO,
+                          level=DEFAULT_LEVEL):
     """
     Fills only the pads the user explicitly assigned a note to, each pitched
     from its own bank's sample -- unlike build_scale_program's single shared
@@ -240,7 +243,7 @@ def build_custom_program(bank_samples, pad_notes, root_pc, out_dir, program_name
             item_tag = f"B{bank_idx + 1}P{pad_offset + 1}_{theory.midi_to_name(note)}"
             label = _program_sample_label(program_name, item_tag)
             name = _write_pitched_sample(base_audio, note - ref_midi, out_dir, label, used_names)
-            pgm.set_sample_slot(buf, pad_idx, 0, name, level=100,
+            pgm.set_sample_slot(buf, pad_idx, 0, name, level=level,
                                  range_lower=FULL_VELOCITY[0], range_upper=FULL_VELOCITY[1],
                                  play_mode=play_mode)
             pgm.set_pad_output(buf, pad_idx, output)
@@ -256,7 +259,8 @@ def build_custom_program(bank_samples, pad_notes, root_pc, out_dir, program_name
 
 def build_chop_program(formatted_audio, markers, out_dir, program_name,
                         progress=None, play_mode=PLAY_MODE_ONE_SHOT, sample_name="CHOP",
-                        output=pgm.OUTPUT_STEREO, shuffle_pads=False, rng=None):
+                        output=pgm.OUTPUT_STEREO, shuffle_pads=False, rng=None,
+                        level=DEFAULT_LEVEL):
     """
     Slice `formatted_audio` (already run through audio.format_for_mpc) at the
     given marker fractions (0..1, sorted or not) into chops, trim silence off
@@ -294,7 +298,7 @@ def build_chop_program(formatted_audio, markers, out_dir, program_name,
         label = _program_sample_label(program_name, f"{sample_name}{pad_idx + 1}")
         name = _unique_name(label, used_names)
         audio.write_wav(Path(out_dir) / f"{name}.WAV", segment)
-        pgm.set_sample_slot(buf, pad_idx, 0, name, level=100,
+        pgm.set_sample_slot(buf, pad_idx, 0, name, level=level,
                              range_lower=FULL_VELOCITY[0], range_upper=FULL_VELOCITY[1],
                              play_mode=play_mode)
         pgm.set_pad_midi_note(buf, pad_idx, min(127, CHOP_BASE_MIDI_NOTE + pad_idx))
@@ -310,11 +314,15 @@ def build_chop_program(formatted_audio, markers, out_dir, program_name,
 
 def build_chord_program(sample_path, root_pc, mode, row_size, out_dir, program_name,
                          sample_root_midi=None, progress=None, force_mono=False,
-                         play_mode=PLAY_MODE_ONE_SHOT, output=pgm.OUTPUT_STEREO):
+                         play_mode=PLAY_MODE_ONE_SHOT, output=pgm.OUTPUT_STEREO,
+                         level=DEFAULT_LEVEL):
     """
     Fill the first `row_size` pads (4 or 8) with diatonic chords built from
     the dragged-in sample: each pad layers root/third/fifth/octave-root with
-    full-velocity overlap so all four sound together on one hit.
+    full-velocity overlap so all four sound together on one hit. `level`
+    applies to each of the 4 layers individually -- pushing it high risks
+    clipping once they all sum together on one hit, since there's no
+    headroom reduction built in beyond whatever level you choose.
     """
     if row_size not in (4, 8):
         raise ValueError("row_size must be 4 or 8")
@@ -339,7 +347,7 @@ def build_chord_program(sample_path, root_pc, mode, row_size, out_dir, program_n
             item_tag = f"P{pad_idx + 1}_{chord_tag}_{slot_idx}"
             label = _program_sample_label(program_name, item_tag)
             name = _write_pitched_sample(base_audio, note - ref_midi, out_dir, label, used_names)
-            pgm.set_sample_slot(buf, pad_idx, slot_idx, name, level=90,
+            pgm.set_sample_slot(buf, pad_idx, slot_idx, name, level=level,
                                  range_lower=FULL_VELOCITY[0], range_upper=FULL_VELOCITY[1],
                                  play_mode=play_mode)
         pgm.set_pad_midi_note(buf, pad_idx, root_n)
@@ -356,12 +364,19 @@ def build_chord_program(sample_path, root_pc, mode, row_size, out_dir, program_n
 def generate_drum_variations(count, vary_pitch=False, pitch_intensity=0,
                               vary_volume=False, volume_intensity=0,
                               vary_envelope=False, envelope_intensity=0,
-                              vary_filter=False, filter_intensity=0, rng=None):
+                              vary_filter=False, filter_intensity=0,
+                              base_level=DRUM_VAR_BASE_LEVEL, rng=None):
     """
     Randomized per-pad parameter sets for "humanizing" repeated hits of one
     drum sample across `count` pads -- small variations in pitch, level,
     envelope (Attack/Decay), and filter (Type/Freq/Resonance), each
     independently toggled and scaled by its own 0-100 intensity.
+
+    `base_level` is the pad level (0-127) every variation starts from --
+    every pad gets exactly this when Volume isn't checked, and Volume's
+    jitter is centered on it (not a fixed constant), so the overall
+    loudness of the whole kit is still directly controllable regardless
+    of whether Volume variation is on.
 
     Deliberately separate from build_drum_variation_program: generate once,
     then reuse the same list for both preview and the actual build, so
@@ -383,10 +398,10 @@ def generate_drum_variations(count, vary_pitch=False, pitch_intensity=0,
             max_cents = pitch_intensity / 100 * MAX_PITCH_CENTS
             semitone_shift = _signed_jitter(rng, max_cents) / 100
 
-        level = DRUM_VAR_BASE_LEVEL
+        level = base_level
         if vary_volume:
             max_jitter = volume_intensity / 100 * MAX_LEVEL_JITTER
-            level = max(1, min(127, round(DRUM_VAR_BASE_LEVEL + _signed_jitter(rng, max_jitter))))
+            level = max(1, min(127, round(base_level + _signed_jitter(rng, max_jitter))))
 
         attack, decay = DRUM_VAR_BASE_ATTACK, DRUM_VAR_BASE_DECAY
         if vary_envelope:
@@ -469,8 +484,9 @@ def build_drum_kit_program(pad_settings, out_dir, program_name, progress=None):
     pitch-shifting (each plays at its own natural pitch, like a chop).
 
     `pad_settings`: {pad_idx: {"sample_path", "force_mono", "play_mode",
-    "output"}} -- fully resolved per-pad settings (bank defaults already
-    merged with any per-pad overrides by the caller, e.g. the GUI tab).
+    "output", "level"}} -- fully resolved per-pad settings (bank defaults
+    already merged with any per-pad overrides by the caller, e.g. the GUI
+    tab). "level" defaults to DEFAULT_LEVEL if omitted.
     Every sample is run through audio.format_for_mpc, so an arbitrary kit
     pulled together from anywhere (mixed sample rates/bit depths/channel
     counts) comes out MPC1000-ready the same way every other mode here
@@ -495,7 +511,7 @@ def build_drum_kit_program(pad_settings, out_dir, program_name, progress=None):
         label = _program_sample_label(program_name, cleaned_tag[:10])
         name = _unique_name(pgm.sanitize_sample_name(label), used_names)
         audio.write_wav(Path(out_dir) / f"{name}.WAV", base_audio)
-        pgm.set_sample_slot(buf, pad_idx, 0, name, level=100,
+        pgm.set_sample_slot(buf, pad_idx, 0, name, level=settings.get("level", DEFAULT_LEVEL),
                              range_lower=FULL_VELOCITY[0], range_upper=FULL_VELOCITY[1],
                              play_mode=settings.get("play_mode", PLAY_MODE_ONE_SHOT))
         pgm.set_pad_output(buf, pad_idx, settings.get("output", pgm.OUTPUT_STEREO))

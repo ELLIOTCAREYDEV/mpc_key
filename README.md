@@ -127,6 +127,11 @@ single-channel options are meant for a mono sample (naturally mono, or via
 "Convert to mono"); routing a stereo sample to a single channel will just
 play whatever that file's own channel is.
 
+Both tabs also have a **Level** slider (0-127, defaulting to 70 — 100 is
+unity/full, so 70 starts a bit below that rather than maxed out) setting
+every written pad's volume; Pad preview reflects whatever it's currently
+set to.
+
 ## Acapella Chopper
 
 Drop in a longer acapella (or any longer one-shot source), then click
@@ -139,7 +144,7 @@ that are dropped with a warning). The numbered waveform sections match the
 live pad preview: switch banks using the tabs, click an enabled pad to hear
 its chop, or Stop to stop playback. Narrow sections show their number when
 zoomed in. Each chop is trimmed of leading/trailing silence to keep file
-sizes down, using the same mono, One Shot/Note On, and Output
+sizes down, using the same mono, One Shot/Note On, Output, and Level
 choices as the Key Mapper tab. There's no pitch-shifting here — each chop
 plays at its original pitch.
 
@@ -181,10 +186,13 @@ number before stretching.
 
 ## Drum Variator
 
-Drop in one drum hit, check off which of **Pitch**, **Volume**, **Envelope**
+Drop in one drum hit, set a **Base Level** (0-127, defaults to 70) every
+pad starts from, check off which of **Pitch**, **Volume**, **Envelope**
 (Attack/Decay), and **Filter** to randomize and how far (each has its own
 0-100 Intensity slider), pick how many variations (2/4/6/8) and which bank,
-then **Generate Variations**. Click a pad to preview it, or Generate
+then **Generate Variations**. Volume's jitter is centered on Base Level
+rather than a fixed value, so the whole kit's loudness still follows that
+slider even with Volume variation on. Click a pad to preview it, or Generate
 Variations again for a different random draw — nothing is exported until
 Build. This is the classic drum-machine "humanizing" trick: hitting a
 slightly different take each repeat instead of the exact same sample every
@@ -222,11 +230,12 @@ have room left; a single family bigger than 16 samples gets capped, with
 the excess reported as not fitting. Drag in more samples any time to add to
 the kit (re-grouping everything from scratch), or Clear Kit to start over.
 
-**Play mode**, **Output**, and **Convert to mono** can each be set per bank
-(the default for every pad in it) or per individual pad — click an assigned
-pad to select it, then "Override this pad's settings" to give just that one
-pad its own values regardless of what the bank default is or later becomes;
-an overridden pad shows a small `*` under its name. Every sample (whatever
+**Play mode**, **Output**, **Convert to mono**, and **Level** (0-127,
+defaults to 70) can each be set per bank (the default for every pad in it)
+or per individual pad — click an assigned pad to select it, then "Override
+this pad's settings" to give just that one pad its own values regardless of
+what the bank default is or later becomes; an overridden pad shows a small
+`*` under its name. Every sample (whatever
 its original sample rate, bit depth, or channel count) is run through the
 same formatting this app uses everywhere else, so an arbitrarily-sourced
 kit still comes out MPC1000-ready. No pitch-shifting and no musical key
