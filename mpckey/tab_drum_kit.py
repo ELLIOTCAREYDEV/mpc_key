@@ -45,13 +45,15 @@ class DrumKitTab(ttk.Frame):
         self.bank_play_mode = [tk.StringVar(value="one_shot") for _ in range(4)]
         self.bank_output = [tk.StringVar(value="stereo") for _ in range(4)]
         self.bank_mono = [tk.BooleanVar(value=False) for _ in range(4)]
+        self.bank_level = [tk.IntVar(value=build.DEFAULT_LEVEL) for _ in range(4)]
 
-        self.pad_overrides = {}  # pad_idx -> {"play_mode", "output", "force_mono"}
+        self.pad_overrides = {}  # pad_idx -> {"play_mode", "output", "force_mono", "level"}
         self.active_pad = None
         self.override_enabled = tk.BooleanVar(value=False)
         self.override_play_mode = tk.StringVar(value="one_shot")
         self.override_output = tk.StringVar(value="stereo")
         self.override_mono = tk.BooleanVar(value=False)
+        self.override_level = tk.IntVar(value=build.DEFAULT_LEVEL)
         self.override_status = tk.StringVar(value="Click an assigned pad to override its settings.")
 
         self.program_name = tk.StringVar(value="DRUMKIT")
@@ -188,10 +190,22 @@ class DrumKitTab(ttk.Frame):
             command=self._on_override_settings_changed)
         self.override_mono_check.pack(anchor="w", pady=(4, 0))
 
+        level_frame = ttk.Frame(self.override_controls)
+        level_frame.pack(anchor="w", pady=(4, 0))
+        ttk.Label(level_frame, text="Level:").pack(side="left")
+        self.override_level_scale = ttk.Scale(
+            level_frame, from_=0, to=127, orient="horizontal", length=140,
+            variable=self.override_level, command=self._on_override_level_slider_changed)
+        self.override_level_scale.pack(side="left", padx=(8, 4))
+        self.override_level_value_label = ttk.Label(
+            level_frame, text=str(self.override_level.get()), width=3)
+        self.override_level_value_label.pack(side="left")
+
         self._set_override_controls_state("disabled")
 
     def _set_override_controls_state(self, state):
-        for widget in (self.override_pm_one_shot, self.override_pm_note_on, self.override_mono_check):
+        for widget in (self.override_pm_one_shot, self.override_pm_note_on, self.override_mono_check,
+                       self.override_level_scale):
             widget.config(state=state)
         for child in self.override_output_picker.winfo_children():
             if isinstance(child, ttk.OptionMenu):
@@ -220,6 +234,15 @@ class DrumKitTab(ttk.Frame):
             ttk.Radiobutton(pm_frame, text="Note On", variable=self.bank_play_mode[bank_idx],
                              value="note_on").pack(side="left", padx=(4, 0))
             build_output_picker(bank_frame, self.bank_output[bank_idx]).pack(anchor="w", pady=(2, 4))
+            level_frame = ttk.Frame(bank_frame)
+            level_frame.pack(anchor="w", pady=(0, 4))
+            ttk.Label(level_frame, text="Level:").pack(side="left")
+            level_label = ttk.Label(level_frame, text=str(self.bank_level[bank_idx].get()), width=3)
+            ttk.Scale(level_frame, from_=0, to=127, orient="horizontal", length=100,
+                      variable=self.bank_level[bank_idx],
+                      command=lambda v, lbl=level_label, var=self.bank_level[bank_idx]:
+                          lbl.config(text=str(round(float(v))))).pack(side="left", padx=(4, 4))
+            level_label.pack(side="left")
 
             grid_frame = ttk.Frame(bank_frame)
             grid_frame.pack()
@@ -346,6 +369,7 @@ class DrumKitTab(ttk.Frame):
             "play_mode": self.bank_play_mode[bank_idx].get(),
             "output": self.bank_output[bank_idx].get(),
             "force_mono": self.bank_mono[bank_idx].get(),
+            "level": self.bank_level[bank_idx].get(),
         }
 
     def _on_pad_clicked(self, pad_idx):
@@ -387,8 +411,14 @@ class DrumKitTab(ttk.Frame):
         self.override_play_mode.set(settings["play_mode"])
         self.override_output.set(settings["output"])
         self.override_mono.set(settings["force_mono"])
+        self.override_level.set(settings["level"])
+        self.override_level_value_label.config(text=str(self.override_level.get()))
         self._suspend_override_callbacks = False
         self._set_override_controls_state("normal" if pad_idx in self.pad_overrides else "disabled")
+
+    def _on_override_level_slider_changed(self, value_str):
+        self.override_level_value_label.config(text=str(self.override_level.get()))
+        self._on_override_settings_changed()
 
     def _on_override_toggled(self):
         if self._suspend_override_callbacks or self.active_pad is None:
@@ -399,6 +429,7 @@ class DrumKitTab(ttk.Frame):
                 "play_mode": self.override_play_mode.get(),
                 "output": self.override_output.get(),
                 "force_mono": self.override_mono.get(),
+                "level": self.override_level.get(),
             }
             self._set_override_controls_state("normal")
         else:
@@ -416,6 +447,7 @@ class DrumKitTab(ttk.Frame):
             "play_mode": self.override_play_mode.get(),
             "output": self.override_output.get(),
             "force_mono": self.override_mono.get(),
+            "level": self.override_level.get(),
         }
         self._preview_pad(self.active_pad)
 
@@ -428,7 +460,7 @@ class DrumKitTab(ttk.Frame):
             data, sr = audio.format_for_mpc(sample, force_mono=settings["force_mono"])
         except Exception:
             return
-        self.preview_player.play(data, sr)
+        self.preview_player.play(data * (settings["level"] / 100), sr)
 
     # -- Build --------------------------------------------------------------
 
@@ -449,6 +481,7 @@ class DrumKitTab(ttk.Frame):
                 "play_mode": (build.PLAY_MODE_ONE_SHOT if settings["play_mode"] == "one_shot"
                               else build.PLAY_MODE_NOTE_ON),
                 "output": OUTPUT_VALUE_BY_KEY[settings["output"]],
+                "level": settings["level"],
             }
 
         self.build_button.config(state="disabled")

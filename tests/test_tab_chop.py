@@ -23,6 +23,7 @@ def _tab(data=None, markers=()):
         pad_buttons={i: Mock() for i in range(pgm.PAD_COUNT)},
         player=Mock(),
         _on_stop=Mock(),
+        level=Mock(get=Mock(return_value=100)),  # 100 = unity gain, segment unchanged
     )
 
 

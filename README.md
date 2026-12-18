@@ -105,27 +105,43 @@ via System Settings > Privacy & Security.
   ever mapped. The output folder has just the `.PGM`, no `.WAV` files.
   "Sample's root note" still applies here too, repurposed as which note
   the 64-pad window is centered on rather than a sample's pitch.
+- **MIDI Chord Map** — the chord equivalent of MIDI Note Map: also no
+  sample, but instead of one scale note per pad, each diatonic chord's
+  4 notes (root/third/fifth/octave-root) are spread across one row of 4
+  adjacent pads. A single pad can only ever send one MIDI note per hit —
+  unlike the sample-based Chord row modes, which layer 4 pitched samples
+  on one pad, there's no equivalent trick for pure MIDI-out — so press a
+  whole row together, like playing a chord on a piano, to send the chord
+  to an external synth. 4 pads/chord picks the same I-IV-V-vi or all-7-
+  diatonic-plus-octave chord sets as the sample-based Chord row modes
+  (16 or 32 pads used in total).
 
 By default the sample's own root pitch is assumed to match the key (at the
 octave nearest middle C) — override it under "Sample's root note" if your
 stab was recorded at a different pitch (Custom mode excepted, per above).
 
-**Pad preview** (Scale/Chord/MIDI Note Map) shows a read-only 64-pad grid —
-click any active pad to hear exactly what it would sound like without
-running a full Build first: a single pitched hit in Scale mode, or all 4
-chord layers mixed together in Chord mode. Grayed-out pads aren't part of
-that mode's layout (e.g. only the first 4 or 8 in Chord mode); the whole
-grid stays disabled until a sample is loaded, except in MIDI Note Map,
-where there's never any audio to preview. Custom mode keeps its own
-editable grid instead — picking a note there plays it immediately, and
-clicking an already-assigned pad again re-plays its current note without
-changing it.
+**Pad preview** (Scale/Chord/MIDI Note Map/MIDI Chord Map) shows a read-only
+64-pad grid — click any active pad to hear exactly what it would sound like
+without running a full Build first: a single pitched hit in Scale mode, or
+all 4 chord layers mixed together in Chord mode. Grayed-out pads aren't
+part of that mode's layout (e.g. only the first 4 or 8 in Chord mode); the
+whole grid stays disabled until a sample is loaded, except in the two MIDI
+modes, where there's never any audio to preview — MIDI Chord Map still
+labels each of a chord's 4 pads with its own note, just grayed out. Custom
+mode keeps its own editable grid instead — picking a note there plays it
+immediately, and clicking an already-assigned pad again re-plays its
+current note without changing it.
 
 Both tabs let you set each pad's **Output** routing: the main Stereo bus,
 a pair (1-2 or 3-4), or one individual mono output (Channel 1-4) — the
 single-channel options are meant for a mono sample (naturally mono, or via
 "Convert to mono"); routing a stereo sample to a single channel will just
 play whatever that file's own channel is.
+
+Both tabs also have a **Level** slider (0-127, defaulting to 70 — 100 is
+unity/full, so 70 starts a bit below that rather than maxed out) setting
+every written pad's volume; Pad preview reflects whatever it's currently
+set to.
 
 ## Acapella Chopper
 
@@ -139,7 +155,7 @@ that are dropped with a warning). The numbered waveform sections match the
 live pad preview: switch banks using the tabs, click an enabled pad to hear
 its chop, or Stop to stop playback. Narrow sections show their number when
 zoomed in. Each chop is trimmed of leading/trailing silence to keep file
-sizes down, using the same mono, One Shot/Note On, and Output
+sizes down, using the same mono, One Shot/Note On, Output, and Level
 choices as the Key Mapper tab. There's no pitch-shifting here — each chop
 plays at its original pitch.
 
@@ -181,10 +197,13 @@ number before stretching.
 
 ## Drum Variator
 
-Drop in one drum hit, check off which of **Pitch**, **Volume**, **Envelope**
+Drop in one drum hit, set a **Base Level** (0-127, defaults to 70) every
+pad starts from, check off which of **Pitch**, **Volume**, **Envelope**
 (Attack/Decay), and **Filter** to randomize and how far (each has its own
 0-100 Intensity slider), pick how many variations (2/4/6/8) and which bank,
-then **Generate Variations**. Click a pad to preview it, or Generate
+then **Generate Variations**. Volume's jitter is centered on Base Level
+rather than a fixed value, so the whole kit's loudness still follows that
+slider even with Volume variation on. Click a pad to preview it, or Generate
 Variations again for a different random draw — nothing is exported until
 Build. This is the classic drum-machine "humanizing" trick: hitting a
 slightly different take each repeat instead of the exact same sample every
@@ -222,11 +241,12 @@ have room left; a single family bigger than 16 samples gets capped, with
 the excess reported as not fitting. Drag in more samples any time to add to
 the kit (re-grouping everything from scratch), or Clear Kit to start over.
 
-**Play mode**, **Output**, and **Convert to mono** can each be set per bank
-(the default for every pad in it) or per individual pad — click an assigned
-pad to select it, then "Override this pad's settings" to give just that one
-pad its own values regardless of what the bank default is or later becomes;
-an overridden pad shows a small `*` under its name. Every sample (whatever
+**Play mode**, **Output**, **Convert to mono**, and **Level** (0-127,
+defaults to 70) can each be set per bank (the default for every pad in it)
+or per individual pad — click an assigned pad to select it, then "Override
+this pad's settings" to give just that one pad its own values regardless of
+what the bank default is or later becomes; an overridden pad shows a small
+`*` under its name. Every sample (whatever
 its original sample rate, bit depth, or channel count) is run through the
 same formatting this app uses everywhere else, so an arbitrarily-sourced
 kit still comes out MPC1000-ready. No pitch-shifting and no musical key

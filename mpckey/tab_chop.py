@@ -29,6 +29,7 @@ class ChopTab(ttk.Frame):
         self.force_mono = tk.BooleanVar(value=False)
         self.play_mode = tk.StringVar(value="one_shot")
         self.output_routing = tk.StringVar(value="stereo")
+        self.level = tk.IntVar(value=build.DEFAULT_LEVEL)
         self.source_bpm = tk.StringVar(value="")
         self.target_bpm = tk.StringVar(value="")
         self.transient_sensitivity = tk.DoubleVar(value=0.5)
@@ -204,6 +205,16 @@ class ChopTab(ttk.Frame):
         row += 1
 
         build_output_picker(frame, self.output_routing).grid(row=row, column=0, columnspan=2, sticky="w")
+        row += 1
+
+        level_frame = ttk.Frame(frame)
+        level_frame.grid(row=row, column=0, columnspan=2, sticky="w")
+        ttk.Label(level_frame, text="Level:").pack(side="left")
+        ttk.Scale(level_frame, from_=0, to=127, orient="horizontal", length=160,
+                  variable=self.level, command=self._on_level_slider_changed).pack(
+            side="left", padx=(8, 4))
+        self.level_value_label = ttk.Label(level_frame, text=str(self.level.get()), width=3)
+        self.level_value_label.pack(side="left")
         row += 1
 
         ttk.Separator(frame).grid(row=row, column=0, columnspan=2, sticky="ew", pady=8)
@@ -483,6 +494,10 @@ class ChopTab(ttk.Frame):
         self._set_zoom(1.0)
         self.canvas.xview_moveto(0.0)
 
+    def _on_level_slider_changed(self, value_str):
+        self.level.set(round(float(value_str)))
+        self.level_value_label.config(text=str(self.level.get()))
+
     # -- Playback ---------------------------------------------------------
 
     def _on_play(self):
@@ -507,7 +522,8 @@ class ChopTab(ttk.Frame):
             return
         start, end = ranges[pad_idx]
         self._on_stop()
-        self.player.play(audio.trim_silence(self.audio_data[start:end]))
+        segment = audio.trim_silence(self.audio_data[start:end])
+        self.player.play(segment * (self.level.get() / 100))
 
     def _poll_playhead(self):
         self._playhead_job = None
@@ -534,6 +550,7 @@ class ChopTab(ttk.Frame):
         markers = list(self.markers)
         sample_name = self._sample_tag() or "CHOP"
         shuffle_pads = self.shuffle_pad_order.get()
+        level = self.level.get()
 
         self.build_button.config(state="disabled")
         self.open_folder_button.config(state="disabled")
@@ -543,20 +560,20 @@ class ChopTab(ttk.Frame):
         thread = threading.Thread(
             target=self._run_build,
             args=(audio_data, markers, output_dir, program_name, play_mode, sample_name, output,
-                  shuffle_pads),
+                  shuffle_pads, level),
             daemon=True,
         )
         thread.start()
 
     def _run_build(self, audio_data, markers, output_dir, program_name, play_mode, sample_name,
-                    output, shuffle_pads):
+                    output, shuffle_pads, level):
         def progress(done, total):
             self.after(0, lambda: self.progress.config(value=100 * done / total))
 
         try:
             pgm_path, dropped = build.build_chop_program(
                 audio_data, markers, output_dir, program_name, progress, play_mode, sample_name,
-                output, shuffle_pads=shuffle_pads)
+                output, shuffle_pads=shuffle_pads, level=level)
         except Exception as exc:
             self.after(0, lambda: self._on_build_error(exc))
             return

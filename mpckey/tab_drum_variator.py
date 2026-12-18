@@ -35,6 +35,8 @@ class DrumVariatorTab(ttk.Frame):
         self.variation_count = tk.IntVar(value=4)
         self.bank_choice = tk.StringVar(value="A")
 
+        self.base_level = tk.IntVar(value=build.DEFAULT_LEVEL)
+
         self.vary_pitch = tk.BooleanVar(value=True)
         self.pitch_intensity = tk.DoubleVar(value=40)
         self.vary_volume = tk.BooleanVar(value=True)
@@ -81,6 +83,26 @@ class DrumVariatorTab(ttk.Frame):
             self.drop_zone.dnd_bind("<<Drop>>", self._on_drop)
         row += 1
         ttk.Label(frame, textvariable=self.sample_path).grid(
+            row=row, column=0, columnspan=2, sticky="w")
+        row += 1
+
+        ttk.Separator(frame).grid(row=row, column=0, columnspan=2, sticky="ew", pady=8)
+        row += 1
+
+        level_frame = ttk.Frame(frame)
+        level_frame.grid(row=row, column=0, columnspan=2, sticky="w")
+        ttk.Label(level_frame, text="Base Level:").pack(side="left")
+        ttk.Scale(level_frame, from_=0, to=127, orient="horizontal", length=160,
+                  variable=self.base_level, command=self._on_base_level_slider_changed).pack(
+            side="left", padx=(8, 4))
+        self.base_level_value_label = ttk.Label(level_frame, text=str(self.base_level.get()), width=3)
+        self.base_level_value_label.pack(side="left")
+        row += 1
+        ttk.Label(frame,
+                  text="(every pad starts from this level; Volume below jitters around it "
+                       "instead of a fixed value, so the whole kit's loudness still follows "
+                       "this slider even with Volume variation on.)",
+                  wraplength=600, font=("", 8), foreground="#666").grid(
             row=row, column=0, columnspan=2, sticky="w")
         row += 1
 
@@ -283,6 +305,10 @@ class DrumVariatorTab(ttk.Frame):
         self._update_pad_states()
         self.variation_details.set("Generate Variations to see each pad's values.")
 
+    def _on_base_level_slider_changed(self, value_str):
+        self.base_level.set(round(float(value_str)))
+        self.base_level_value_label.config(text=str(self.base_level.get()))
+
     def _on_generate(self):
         if self._base_audio is None:
             messagebox.showwarning("No sample", "Drag in or browse to a drum hit first.")
@@ -293,7 +319,7 @@ class DrumVariatorTab(ttk.Frame):
             vary_volume=self.vary_volume.get(), volume_intensity=self.volume_intensity.get(),
             vary_envelope=self.vary_envelope.get(), envelope_intensity=self.envelope_intensity.get(),
             vary_filter=self.vary_filter.get(), filter_intensity=self.filter_intensity.get(),
-            rng=random.Random())
+            base_level=self.base_level.get(), rng=random.Random())
         self._update_pad_states()
         self._update_variation_details()
         self.status_text.set(
@@ -328,7 +354,7 @@ class DrumVariatorTab(ttk.Frame):
             return
         var = self.variations[i]
         pitched = audio.render_pitched(self._base_audio, var["semitone_shift"])
-        gain = var["level"] / build.DRUM_VAR_BASE_LEVEL
+        gain = var["level"] / 100  # 100 is unity/full level, not var["level"]'s own baseline
         self.preview_player.play(pitched * gain, audio.MPC_SAMPLE_RATE)
 
     # -- Build --------------------------------------------------------------
