@@ -122,15 +122,29 @@ def degree_to_midi(ref_midi, root_pc, mode, degree_offset):
     return ref_midi + 12 * octave_offset + intervals[degree_in_oct]
 
 
-def chord_notes(ref_midi, root_pc, mode, degree_offset):
+def chord_notes(ref_midi, root_pc, mode, degree_offset, seventh=False):
     """
-    Diatonic triad built on the given scale degree, plus the root doubled an
-    octave up as a 4th layer. Returns (root, third, fifth, octave_root).
+    Diatonic triad built on the given scale degree, with either the root
+    doubled an octave up or the diatonic seventh as the fourth note.
     """
     root = degree_to_midi(ref_midi, root_pc, mode, degree_offset)
     third = degree_to_midi(ref_midi, root_pc, mode, degree_offset + 2)
     fifth = degree_to_midi(ref_midi, root_pc, mode, degree_offset + 4)
-    return root, third, fifth, root + 12
+    fourth = (degree_to_midi(ref_midi, root_pc, mode, degree_offset + 6)
+              if seventh else root + 12)
+    return root, third, fifth, fourth
+
+
+def midi_chord_map_notes(ref_midi, root_pc, mode, chord_count):
+    """Four pad notes per chord, with triads first and then seventh chords."""
+    if chord_count not in (4, 8, 16):
+        raise ValueError("chord_count must be 4, 8 or 16")
+    degrees = ROW4_DEGREES if chord_count == 4 else ROW8_DEGREES
+    chords = [chord_notes(ref_midi, root_pc, mode, degree) for degree in degrees]
+    if chord_count == 16:
+        chords.extend(chord_notes(ref_midi, root_pc, mode, degree, seventh=True)
+                      for degree in degrees)
+    return chords
 
 
 def chord_label(mode, degree_offset):

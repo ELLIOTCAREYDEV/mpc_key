@@ -12,6 +12,8 @@ from .dnd import DND_FILES, HAVE_DND
 from .playback import Player
 from .scrollable import ScrollableFrame
 
+MIDI_CHORD_MAP_SIZES = {"midi_chord4": 4, "midi_chord8": 8, "midi_chord16": 16}
+
 OUTPUT_CHOICES = [
     ("stereo", "Stereo", pgm.OUTPUT_STEREO),
     ("pair_1_2", "Pair 1-2", pgm.OUTPUT_PAIR_1_2),
@@ -92,6 +94,7 @@ class KeyMapperTab(ttk.Frame):
 
         self._auto_name_dirty = False
         self._build_ui()
+        self.manual_root_note.trace_add("write", lambda *_args: self._refresh_preview_grid())
 
     # -- UI construction -----------------------------------------------
 
@@ -153,6 +156,10 @@ class KeyMapperTab(ttk.Frame):
         row += 1
         ttk.Radiobutton(frame, text="MIDI Chord Map — 4 pads/chord, all 7 diatonic chords + octave",
                          variable=self.export_mode, value="midi_chord8",
+                         command=self._on_key_changed).grid(row=row, column=0, columnspan=2, sticky="w")
+        row += 1
+        ttk.Radiobutton(frame, text="MIDI Chord Map — 16 triads and seventh chords, all 64 pads",
+                         variable=self.export_mode, value="midi_chord16",
                          command=self._on_key_changed).grid(row=row, column=0, columnspan=2, sticky="w")
         row += 1
 
@@ -399,7 +406,12 @@ class KeyMapperTab(ttk.Frame):
         has_sample = bool(self.sample_path.get().strip())
         root_pc = theory.note_name_to_pc(self.key_root.get())
         mode = self.key_mode.get()
-        ref_midi = theory.nearest_root_midi(root_pc)
+        try:
+            ref_midi = self._resolve_root_midi()
+        except (ValueError, IndexError):
+            ref_midi = None
+        if ref_midi is None:
+            ref_midi = theory.nearest_root_midi(root_pc)
 
         labels = {}
         if export_mode in ("scale", "midi_map"):
@@ -411,17 +423,18 @@ class KeyMapperTab(ttk.Frame):
             for pad_idx, degree in enumerate(degrees):
                 root_n = theory.chord_notes(ref_midi, root_pc, mode, degree)[0]
                 labels[pad_idx] = theory.midi_to_name(root_n)
-        elif export_mode in ("midi_chord4", "midi_chord8"):
+        elif export_mode in MIDI_CHORD_MAP_SIZES:
             # Unlike chord4/8 (one pad, 4 layered samples), each pad here
             # really does carry just its own single note -- label each of
             # a chord's 4 pads individually rather than repeating the root.
-            degrees = theory.ROW4_DEGREES if export_mode == "midi_chord4" else theory.ROW8_DEGREES
-            for chord_idx, degree in enumerate(degrees):
-                chord_notes = theory.chord_notes(ref_midi, root_pc, mode, degree)
+            chords = theory.midi_chord_map_notes(ref_midi, root_pc, mode,
+                                                 MIDI_CHORD_MAP_SIZES[export_mode])
+            for chord_idx, chord_notes in enumerate(chords):
                 for slot_idx, note in enumerate(chord_notes):
-                    labels[chord_idx * 4 + slot_idx] = theory.midi_to_name(note)
+                    if 0 <= note <= 127:
+                        labels[chord_idx * 4 + slot_idx] = theory.midi_to_name(note)
 
-        can_play = has_sample and export_mode not in ("midi_map", "midi_chord4", "midi_chord8")
+        can_play = has_sample and export_mode != "midi_map" and export_mode not in MIDI_CHORD_MAP_SIZES
         for pad_idx, btn in self.preview_pad_buttons.items():
             btn.config(text=labels.get(pad_idx, "–"),
                        state="normal" if (pad_idx in labels and can_play) else "disabled")
@@ -467,7 +480,7 @@ class KeyMapperTab(ttk.Frame):
     def _update_mode_visibility(self):
         export_mode = self.export_mode.get()
         is_custom = export_mode == "custom"
-        is_midi_map = export_mode in ("midi_map", "midi_chord4", "midi_chord8")
+        is_midi_map = export_mode == "midi_map" or export_mode in MIDI_CHORD_MAP_SIZES
         needs_sample = not (is_custom or is_midi_map)
 
         if is_custom:
@@ -506,6 +519,7 @@ class KeyMapperTab(ttk.Frame):
 
     def _toggle_manual_root(self):
         self.manual_root_entry.config(state="disabled" if self.auto_root.get() else "normal")
+        self._refresh_preview_grid()
 
     def _select_mode(self, mode_key):
         self.key_mode.set(mode_key)
@@ -513,7 +527,7 @@ class KeyMapperTab(ttk.Frame):
 
     def _sample_tag(self, max_len=8):
         export_mode = self.export_mode.get()
-        if export_mode in ("midi_map", "midi_chord4", "midi_chord8"):
+        if export_mode == "midi_map" or export_mode in MIDI_CHORD_MAP_SIZES:
             return ""  # no sample at all in these modes
         if export_mode == "custom":
             path = next((p.get() for p in self.bank_sample_paths if p.get()), "")
@@ -537,6 +551,7 @@ class KeyMapperTab(ttk.Frame):
         # tail ("...CH4") once the hardware truncates a longer name.
         export_tag = {"scale": "SC", "chord4": "C4", "chord8": "C8", "custom": "CU",
                       "midi_map": "MM", "midi_chord4": "M4", "midi_chord8": "M8",
+                      "midi_chord16": "M16",
                       }[self.export_mode.get()]
         prefix = f"{sample_tag}_" if sample_tag else ""
         self.program_name.set(f"{prefix}{key_tag}{mode_tag}_{export_tag}")
@@ -781,7 +796,7 @@ class KeyMapperTab(ttk.Frame):
         if self.export_mode.get() == "midi_map":
             self._on_build_midi_map()
             return
-        if self.export_mode.get() in ("midi_chord4", "midi_chord8"):
+        if self.export_mode.get() in MIDI_CHORD_MAP_SIZES:
             self._on_build_midi_chord_map()
             return
 
@@ -948,7 +963,7 @@ class KeyMapperTab(ttk.Frame):
         output_dir = Path(self.output_dir.get().strip()) / program_name
         root_pc = theory.note_name_to_pc(self.key_root.get())
         mode = self.key_mode.get()
-        row_size = 4 if self.export_mode.get() == "midi_chord4" else 8
+        row_size = MIDI_CHORD_MAP_SIZES[self.export_mode.get()]
 
         self.build_button.config(state="disabled")
         self.open_folder_button.config(state="disabled")

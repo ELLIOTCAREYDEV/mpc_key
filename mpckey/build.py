@@ -198,32 +198,30 @@ def build_midi_chord_map_program(root_pc, mode, row_size, out_dir, program_name,
     MIDI note per hit (there's no mechanism, unlike the sample-based Chord
     row modes' 4 layered sample slots, for a single pad to fire more than
     one note at once), so instead each chord's notes (root/third/fifth/
-    octave-root) are spread across one row of 4 adjacent pads -- press all
+    octave-root, or seventh) are spread across one row of 4 adjacent pads -- press all
     4 together, like playing a chord on a piano, to send the whole chord
-    to an external synth over MIDI out. `row_size` (4 or 8) picks the same
-    diatonic chord set as the sample-based Chord row modes, each chord
-    getting its own row of 4 pads (16 or 32 pads used in total).
+    to an external synth over MIDI out. `row_size` selects 4 or 8 triads,
+    or 8 triads followed by 8 diatonic seventh chords (16 chords total).
 
     `sample_root_midi` repurposes "sample's root note" as the center pitch
     the chords are built around, same as build_midi_map_program.
     """
-    if row_size not in (4, 8):
-        raise ValueError("row_size must be 4 or 8")
+    ref_midi = (theory.nearest_root_midi(root_pc)
+                if sample_root_midi is None else sample_root_midi)
+    chords = theory.midi_chord_map_notes(ref_midi, root_pc, mode, row_size)
+    if row_size == 16 and any(not 0 <= note <= 127 for chord in chords for note in chord):
+        raise ValueError("MIDI chord notes must be in the 0-127 range; choose another root note")
 
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-
-    ref_midi = sample_root_midi or theory.nearest_root_midi(root_pc)
-    degrees = theory.ROW4_DEGREES if row_size == 4 else theory.ROW8_DEGREES
 
     buf = pgm.load_template()
     pgm.clear_all_pads(buf)
     pgm.reset_all_pad_notes(buf)
 
-    total = len(degrees)
-    for chord_idx, degree in enumerate(degrees):
-        chord_notes = theory.chord_notes(ref_midi, root_pc, mode, degree)
-        for slot_idx, note in enumerate(chord_notes):
+    total = len(chords)
+    for chord_idx, chord in enumerate(chords):
+        for slot_idx, note in enumerate(chord):
             pgm.set_pad_midi_note(buf, chord_idx * 4 + slot_idx, note)
         if progress:
             progress(chord_idx + 1, total)
