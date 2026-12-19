@@ -145,6 +145,29 @@ def test_build_midi_chord_map_program_row8_uses_32_pads(tmp_path):
             assert data[pgm.MIDI_SECTION_OFFSET + pad_idx] == expected_note
 
 
+@pytest.mark.parametrize("root_pc,mode,ref_midi", [(0, "major", 60), (9, "minor", 57), (0, "dorian", 0)])
+def test_build_midi_chord_map_program_row16_uses_all_pads(tmp_path, root_pc, mode, ref_midi):
+    progress = []
+    pgm_path = build.build_midi_chord_map_program(
+        root_pc, mode, 16, tmp_path, "MIDICHORD16", ref_midi,
+        lambda done, total: progress.append((done, total)))
+    data = pgm_path.read_bytes()
+    chords = theory.midi_chord_map_notes(ref_midi, root_pc, mode, 16)
+    assert pgm_path.stat().st_size == pgm.TOTAL_SIZE
+    assert not list(tmp_path.glob("*.WAV"))
+    assert list(data[pgm.MIDI_SECTION_OFFSET:pgm.MIDI_SECTION_OFFSET + pgm.PAD_COUNT]) == [
+        note for chord in chords for note in chord]
+    assert all(_sample_name(data, pad_idx) == "" for pad_idx in range(pgm.PAD_COUNT))
+    assert progress == [(i, 16) for i in range(1, 17)]
+
+
+@pytest.mark.parametrize("root", [-1, 108, 127])
+def test_build_midi_chord_map_row16_rejects_out_of_range_notes(tmp_path, root):
+    with pytest.raises(ValueError, match="0-127"):
+        build.build_midi_chord_map_program(0, "major", 16, tmp_path, "BAD", root)
+    assert not list(tmp_path.iterdir())
+
+
 def test_build_midi_chord_map_program_rejects_bad_row_size(tmp_path):
     with pytest.raises(ValueError):
         build.build_midi_chord_map_program(0, "major", 5, tmp_path, "BAD")

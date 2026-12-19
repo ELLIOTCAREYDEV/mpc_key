@@ -52,6 +52,26 @@ def test_chord_notes_builds_root_third_fifth_octave():
     assert fifth - root == 7  # perfect fifth
 
 
+@pytest.mark.parametrize("mode", theory.MODE_ORDER)
+def test_midi_chord_map_sevenths_follow_each_mode(mode):
+    chords = theory.midi_chord_map_notes(60, 0, mode, 16)
+    intervals = theory.SCALE_INTERVALS[mode]
+
+    assert len(chords) == 16
+    for degree in range(8):
+        scale_note = lambda step: 60 + 12 * (step // 7) + intervals[step % 7]
+        assert chords[degree] == (scale_note(degree), scale_note(degree + 2),
+                                  scale_note(degree + 4), scale_note(degree) + 12)
+        assert chords[degree + 8] == tuple(scale_note(degree + step) for step in (0, 2, 4, 6))
+
+
+def test_midi_chord_map_includes_major_and_half_diminished_sevenths():
+    chords = theory.midi_chord_map_notes(60, 0, "major", 16)
+    assert chords[8] == (60, 64, 67, 71)
+    assert chords[14] == (71, 74, 77, 81)
+    assert chords[15] == (72, 76, 79, 83)
+
+
 # Hand-verified against the interval math for each of the 7 church modes
 # (see theory._triad_quality_and_numeral); major/minor also match the
 # hand-authored tables these replaced.

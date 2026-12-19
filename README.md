@@ -112,9 +112,16 @@ via System Settings > Privacy & Security.
   unlike the sample-based Chord row modes, which layer 4 pitched samples
   on one pad, there's no equivalent trick for pure MIDI-out — so press a
   whole row together, like playing a chord on a piano, to send the chord
-  to an external synth. 4 pads/chord picks the same I-IV-V-vi or all-7-
+  to an external synth.   The 4- and 8-chord options pick the same I-IV-V-vi or all-7-
   diatonic-plus-octave chord sets as the sample-based Chord row modes
-  (16 or 32 pads used in total).
+  (16 or 32 pads used in total). The 16-chord option uses all 64 pads:
+  banks A and B contain the 8 triads (root, third, fifth, octave root),
+  and banks C and D contain the same degrees as seventh chords (root,
+  third, fifth, diatonic seventh). In each pair of banks the chords run
+  through degrees I–VII followed by I an octave up, one row per chord.
+  Choose a lower root note if the 16-chord option would exceed MIDI note
+  127. Repeated notes across chords share the MPC's single MIDI-input
+  reverse lookup entry, although each pad still sends its own note.
 
 By default the sample's own root pitch is assumed to match the key (at the
 octave nearest middle C) — override it under "Sample's root note" if your
